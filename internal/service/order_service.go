@@ -2,6 +2,10 @@ package service
 
 import (
 	"context"
+	"fmt"
+	"math"
+	"strings"
+	"time"
 
 	"example.com/order-service/internal/order"
 )
@@ -15,19 +19,44 @@ func NewOrderService(repository order.Repository) *OrderService {
 }
 
 func (s *OrderService) Create(ctx context.Context, input order.CreateOrderInput) (order.Order, error) {
-	// TODO: validate input, calculate total, set initial status and history,
-	// then save the order through the repository interface.
-	return order.Order{}, order.ErrNotImplemented
+	total, err := totalPrice(input.Items)
+	if err != nil {
+		return order.Order{}, err
+	}
+	createdAt := time.Now().UTC()
+	return s.repository.Create(ctx, order.Order{
+		Items:      input.Items,
+		TotalPrice: total,
+		Status:     order.StatusNew,
+		CreatedAt:  createdAt,
+		History:    []order.StatusChange{{Status: order.StatusNew, ChangedAt: createdAt}},
+	})
+}
+
+func totalPrice(items []order.Item) (int64, error) {
+	if len(items) == 0 {
+		return 0, fmt.Errorf("%w: at least one item is required", order.ErrInvalidOrder)
+	}
+	var total int64
+	for index, item := range items {
+		if strings.TrimSpace(item.Name) == "" || item.Quantity <= 0 || item.Price <= 0 {
+			return 0, fmt.Errorf("%w: item %d requires a name, positive quantity and positive price", order.ErrInvalidOrder, index+1)
+		}
+		quantity := int64(item.Quantity)
+		if item.Price > (math.MaxInt64-total)/quantity {
+			return 0, fmt.Errorf("%w: total price is too large", order.ErrInvalidOrder)
+		}
+		total += item.Price * quantity
+	}
+	return total, nil
 }
 
 func (s *OrderService) GetByID(ctx context.Context, id int64) (order.Order, error) {
-	// TODO: implement the scenario through the repository interface.
-	return order.Order{}, order.ErrNotImplemented
+	return s.repository.GetByID(ctx, id)
 }
 
 func (s *OrderService) List(ctx context.Context) ([]order.Order, error) {
-	// TODO: implement the scenario through the repository interface.
-	return nil, order.ErrNotImplemented
+	return s.repository.List(ctx)
 }
 
 func (s *OrderService) UpdateStatus(ctx context.Context, id int64, status order.Status) (order.Order, error) {
