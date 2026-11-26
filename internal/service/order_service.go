@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 	"time"
 
 	"example.com/order-service/internal/order"
@@ -12,6 +13,7 @@ import (
 
 type OrderService struct {
 	repository order.Repository
+	statusMu   sync.Mutex
 }
 
 func NewOrderService(repository order.Repository) *OrderService {
@@ -60,12 +62,40 @@ func (s *OrderService) List(ctx context.Context) ([]order.Order, error) {
 }
 
 func (s *OrderService) UpdateStatus(ctx context.Context, id int64, status order.Status) (order.Order, error) {
-	// TODO: validate the requested transition, update current status and history,
-	// then persist the changed order.
-	return order.Order{}, order.ErrNotImplemented
+	switch status {
+	case order.StatusNew, order.StatusProcessing, order.StatusCompleted, order.StatusCancelled:
+	default:
+		return order.Order{}, order.ErrInvalidStatus
+	}
+
+	// Keep the read, transition check, and write together across concurrent requests.
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+
+	current, err := s.repository.GetByID(ctx, id)
+	if err != nil {
+		return order.Order{}, err
+	}
+	if !current.Status.CanTransitionTo(status) {
+		return order.Order{}, order.ErrInvalidStatusTransition
+	}
+	previousAt := current.CreatedAt
+	if len(current.History) > 0 {
+		previousAt = current.History[len(current.History)-1].ChangedAt
+	}
+	changedAt := time.Now().UTC()
+	if changedAt.Before(previousAt) {
+		changedAt = previousAt
+	}
+	current.Status = status
+	current.History = append(current.History, order.StatusChange{Status: status, ChangedAt: changedAt})
+	return s.repository.Update(ctx, current)
 }
 
 func (s *OrderService) History(ctx context.Context, id int64) ([]order.StatusChange, error) {
-	// TODO: return status changes in chronological order.
-	return nil, order.ErrNotImplemented
+	value, err := s.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return value.History, nil
 }
