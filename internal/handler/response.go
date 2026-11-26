@@ -25,7 +25,8 @@ func (h *Handler) writeServiceError(w http.ResponseWriter, r *http.Request, err 
 	case errors.Is(err, order.ErrInvalidStatusTransition):
 		writeError(w, http.StatusConflict, "INVALID_STATUS_TRANSITION", order.ErrInvalidStatusTransition.Error())
 	default:
-		h.logger.ErrorContext(r.Context(), "order service error", slog.Any("error", err))
+		h.logger.ErrorContext(r.Context(), "order service error",
+			slog.String("request_id", requestID(r.Context())), slog.Any("error", err))
 		writeInternalError(w)
 	}
 }
