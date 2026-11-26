@@ -3,12 +3,16 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 
 	"example.com/order-service/internal/order"
 	"github.com/go-chi/chi/v5"
 )
+
+const ordersPath = "/api/v1/orders"
 
 type OrderService interface {
 	Create(ctx context.Context, input order.CreateOrderInput) (order.Order, error)
@@ -29,14 +33,23 @@ func NewRouter(service OrderService, logger *slog.Logger) http.Handler {
 	router.Use(recoveryMiddleware(logger))
 	router.Use(requestLoggingMiddleware(logger))
 
-	router.Get("/health", h.health)
-	router.Route("/api/v1/orders", func(r chi.Router) {
-		r.Post("/", h.notImplemented)
-		r.Get("/", h.notImplemented)
-		r.Get("/{id}", h.notImplemented)
-		r.Patch("/{id}/status", h.notImplemented)
-		r.Get("/{id}/history", h.notImplemented)
+	router.NotFound(func(w http.ResponseWriter, _ *http.Request) {
+		writeError(w, http.StatusNotFound, "ROUTE_NOT_FOUND", "route not found")
 	})
+	router.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
+		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPatch} {
+			if router.Match(chi.NewRouteContext(), method, r.URL.EscapedPath()) {
+				w.Header().Add("Allow", method)
+			}
+		}
+		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
+	})
+	router.Get("/health", h.health)
+	router.Post(ordersPath, h.createOrder)
+	router.Get(ordersPath, h.listOrders)
+	router.Get(ordersPath+"/{id}", h.getOrder)
+	router.Patch(ordersPath+"/{id}/status", h.updateStatus)
+	router.Get(ordersPath+"/{id}/history", h.orderHistory)
 
 	return router
 }
@@ -45,21 +58,87 @@ func (h *Handler) health(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-func (h *Handler) notImplemented(w http.ResponseWriter, _ *http.Request) {
-	// TODO: replace this placeholder with separate handlers for every endpoint.
-	writeJSON(w, http.StatusNotImplemented, errorResponse{
-		Error: "endpoint is not implemented",
-		Code:  "NOT_IMPLEMENTED",
-	})
+func (h *Handler) createOrder(w http.ResponseWriter, r *http.Request) {
+	var input order.CreateOrderInput
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	value, err := h.service.Create(r.Context(), input)
+	if err != nil {
+		h.writeServiceError(w, r, err)
+		return
+	}
+	w.Header().Set("Location", ordersPath+"/"+strconv.FormatInt(value.ID, 10))
+	writeJSON(w, http.StatusCreated, value)
 }
 
-type errorResponse struct {
-	Error string `json:"error"`
-	Code  string `json:"code"`
+func (h *Handler) listOrders(w http.ResponseWriter, r *http.Request) {
+	values, err := h.service.List(r.Context())
+	if err != nil {
+		h.writeServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, values)
 }
 
-func writeJSON(w http.ResponseWriter, status int, value any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
+func (h *Handler) getOrder(w http.ResponseWriter, r *http.Request) {
+	id, ok := readOrderID(w, r)
+	if !ok {
+		return
+	}
+	value, err := h.service.GetByID(r.Context(), id)
+	if err != nil {
+		h.writeServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, value)
+}
+
+func (h *Handler) updateStatus(w http.ResponseWriter, r *http.Request) {
+	id, ok := readOrderID(w, r)
+	if !ok {
+		return
+	}
+	var input order.UpdateStatusInput
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	value, err := h.service.UpdateStatus(r.Context(), id, input.Status)
+	if err != nil {
+		h.writeServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, value)
+}
+
+func (h *Handler) orderHistory(w http.ResponseWriter, r *http.Request) {
+	id, ok := readOrderID(w, r)
+	if !ok {
+		return
+	}
+	history, err := h.service.History(r.Context(), id)
+	if err != nil {
+		h.writeServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, history)
+}
+
+func readOrderID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "INVALID_ORDER_ID", "order id must be a positive integer")
+		return 0, false
+	}
+	return id, true
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, input any) bool {
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(input) != nil || decoder.Decode(new(json.RawMessage)) != io.EOF {
+		writeError(w, http.StatusBadRequest, "INVALID_JSON", "request body must contain a valid JSON object")
+		return false
+	}
+	return true
 }
