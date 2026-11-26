@@ -10,6 +10,10 @@ import (
 	"example.com/order-service/internal/service"
 )
 
+// @title API заказов
+// @version 1.0
+// @description Создание и получение заказов, изменение статусов и просмотр их истории.
+// @BasePath /
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	repository := memory.NewOrderRepository()

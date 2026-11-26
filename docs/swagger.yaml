@@ -1,0 +1,304 @@
+basePath: /
+definitions:
+  handler.errorResponse:
+    properties:
+      code:
+        description: Машиночитаемый код ошибки.
+        type: string
+      error:
+        description: Описание ошибки.
+        type: string
+    required:
+    - code
+    - error
+    type: object
+  handler.healthResponse:
+    properties:
+      status:
+        example: ok
+        type: string
+    required:
+    - status
+    type: object
+  order.CreateOrderInput:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/order.Item'
+        minItems: 1
+        type: array
+    required:
+    - items
+    type: object
+  order.Item:
+    properties:
+      name:
+        example: Keyboard
+        minLength: 1
+        type: string
+      price:
+        example: 500000
+        format: int64
+        minimum: 1
+        type: integer
+      quantity:
+        example: 1
+        minimum: 1
+        type: integer
+    required:
+    - name
+    - price
+    - quantity
+    type: object
+  order.Order:
+    properties:
+      created_at:
+        format: date-time
+        type: string
+      id:
+        example: 1
+        format: int64
+        minimum: 1
+        type: integer
+      items:
+        items:
+          $ref: '#/definitions/order.Item'
+        minItems: 1
+        type: array
+      status:
+        allOf:
+        - $ref: '#/definitions/order.Status'
+        example: new
+      total_price:
+        example: 500000
+        format: int64
+        minimum: 1
+        type: integer
+    required:
+    - created_at
+    - id
+    - items
+    - status
+    - total_price
+    type: object
+  order.Status:
+    enum:
+    - new
+    - processing
+    - completed
+    - cancelled
+    type: string
+    x-enum-varnames:
+    - StatusNew
+    - StatusProcessing
+    - StatusCompleted
+    - StatusCancelled
+  order.StatusChange:
+    properties:
+      changed_at:
+        format: date-time
+        type: string
+      status:
+        allOf:
+        - $ref: '#/definitions/order.Status'
+        example: new
+    required:
+    - changed_at
+    - status
+    type: object
+  order.UpdateStatusInput:
+    properties:
+      status:
+        allOf:
+        - $ref: '#/definitions/order.Status'
+        example: processing
+    required:
+    - status
+    type: object
+info:
+  contact: {}
+  description: Создание и получение заказов, изменение статусов и просмотр их истории.
+  title: API заказов
+  version: "1.0"
+paths:
+  /api/v1/orders:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/order.Order'
+            type: array
+        "500":
+          description: Внутренняя ошибка
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+      summary: Получить список заказов в порядке создания
+      tags:
+      - orders
+    post:
+      consumes:
+      - application/json
+      description: Рассчитывает общую стоимость и присваивает заказу статус new.
+      parameters:
+      - description: Позиции заказа
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/order.CreateOrderInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          headers:
+            Location:
+              description: Путь к созданному заказу
+              type: string
+          schema:
+            $ref: '#/definitions/order.Order'
+        "400":
+          description: Некорректный JSON или невалидные позиции
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "500":
+          description: Внутренняя ошибка
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+      summary: Создать заказ
+      tags:
+      - orders
+  /api/v1/orders/{id}:
+    get:
+      parameters:
+      - description: Идентификатор заказа
+        format: int64
+        in: path
+        minimum: 1
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/order.Order'
+        "400":
+          description: Некорректный идентификатор
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "404":
+          description: Заказ не найден
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "500":
+          description: Внутренняя ошибка
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+      summary: Получить заказ по идентификатору
+      tags:
+      - orders
+  /api/v1/orders/{id}/history:
+    get:
+      description: Первая запись создаётся вместе с заказом и содержит статус new.
+      parameters:
+      - description: Идентификатор заказа
+        format: int64
+        in: path
+        minimum: 1
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/order.StatusChange'
+            type: array
+        "400":
+          description: Некорректный идентификатор
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "404":
+          description: Заказ не найден
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "500":
+          description: Внутренняя ошибка
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+      summary: Получить историю статусов в хронологическом порядке
+      tags:
+      - orders
+  /api/v1/orders/{id}/status:
+    patch:
+      consumes:
+      - application/json
+      description: Из new можно перейти в processing или cancelled, из processing
+        — в completed или cancelled.
+      parameters:
+      - description: Идентификатор заказа
+        format: int64
+        in: path
+        minimum: 1
+        name: id
+        required: true
+        type: integer
+      - description: Новый статус
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/order.UpdateStatusInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/order.Order'
+        "400":
+          description: Некорректный идентификатор, JSON или статус
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "404":
+          description: Заказ не найден
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "409":
+          description: Переход в указанный статус недопустим
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "500":
+          description: Внутренняя ошибка
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+      summary: Изменить статус заказа
+      tags:
+      - orders
+  /health:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.healthResponse'
+        "500":
+          description: Внутренняя ошибка
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+      summary: Проверить доступность сервиса
+      tags:
+      - health
+swagger: "2.0"

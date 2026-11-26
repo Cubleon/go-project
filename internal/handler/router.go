@@ -8,8 +8,10 @@ import (
 	"net/http"
 	"strconv"
 
+	"example.com/order-service/docs"
 	"example.com/order-service/internal/order"
 	"github.com/go-chi/chi/v5"
+	httpSwagger "github.com/swaggo/http-swagger/v2"
 )
 
 const ordersPath = "/api/v1/orders"
@@ -50,14 +52,40 @@ func NewRouter(service OrderService, logger *slog.Logger) http.Handler {
 	router.Get(ordersPath+"/{id}", h.getOrder)
 	router.Patch(ordersPath+"/{id}/status", h.updateStatus)
 	router.Get(ordersPath+"/{id}/history", h.orderHistory)
+	router.Get("/swagger/doc.json", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(docs.SwaggerJSON)
+	})
+	router.Get("/swagger/*", httpSwagger.Handler(httpSwagger.URL("/swagger/doc.json")))
 
 	return router
 }
 
-func (h *Handler) health(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+type healthResponse struct {
+	Status string `json:"status" binding:"required" example:"ok"`
 }
 
+// @Summary Проверить доступность сервиса
+// @Tags health
+// @Produce json
+// @Success 200 {object} healthResponse
+// @Failure 500 {object} errorResponse "Внутренняя ошибка"
+// @Router /health [get]
+func (h *Handler) health(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, healthResponse{Status: "ok"})
+}
+
+// @Summary Создать заказ
+// @Description Рассчитывает общую стоимость и присваивает заказу статус new.
+// @Tags orders
+// @Accept json
+// @Produce json
+// @Param body body order.CreateOrderInput true "Позиции заказа"
+// @Success 201 {object} order.Order
+// @Header 201 {string} Location "Путь к созданному заказу"
+// @Failure 400 {object} errorResponse "Некорректный JSON или невалидные позиции"
+// @Failure 500 {object} errorResponse "Внутренняя ошибка"
+// @Router /api/v1/orders [post]
 func (h *Handler) createOrder(w http.ResponseWriter, r *http.Request) {
 	var input order.CreateOrderInput
 	if !decodeJSON(w, r, &input) {
@@ -72,6 +100,12 @@ func (h *Handler) createOrder(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, value)
 }
 
+// @Summary Получить список заказов в порядке создания
+// @Tags orders
+// @Produce json
+// @Success 200 {array} order.Order
+// @Failure 500 {object} errorResponse "Внутренняя ошибка"
+// @Router /api/v1/orders [get]
 func (h *Handler) listOrders(w http.ResponseWriter, r *http.Request) {
 	values, err := h.service.List(r.Context())
 	if err != nil {
@@ -81,6 +115,15 @@ func (h *Handler) listOrders(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, values)
 }
 
+// @Summary Получить заказ по идентификатору
+// @Tags orders
+// @Produce json
+// @Param id path int64 true "Идентификатор заказа" minimum(1)
+// @Success 200 {object} order.Order
+// @Failure 400 {object} errorResponse "Некорректный идентификатор"
+// @Failure 404 {object} errorResponse "Заказ не найден"
+// @Failure 500 {object} errorResponse "Внутренняя ошибка"
+// @Router /api/v1/orders/{id} [get]
 func (h *Handler) getOrder(w http.ResponseWriter, r *http.Request) {
 	id, ok := readOrderID(w, r)
 	if !ok {
@@ -94,6 +137,19 @@ func (h *Handler) getOrder(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, value)
 }
 
+// @Summary Изменить статус заказа
+// @Description Из new можно перейти в processing или cancelled, из processing — в completed или cancelled.
+// @Tags orders
+// @Accept json
+// @Produce json
+// @Param id path int64 true "Идентификатор заказа" minimum(1)
+// @Param body body order.UpdateStatusInput true "Новый статус"
+// @Success 200 {object} order.Order
+// @Failure 400 {object} errorResponse "Некорректный идентификатор, JSON или статус"
+// @Failure 404 {object} errorResponse "Заказ не найден"
+// @Failure 409 {object} errorResponse "Переход в указанный статус недопустим"
+// @Failure 500 {object} errorResponse "Внутренняя ошибка"
+// @Router /api/v1/orders/{id}/status [patch]
 func (h *Handler) updateStatus(w http.ResponseWriter, r *http.Request) {
 	id, ok := readOrderID(w, r)
 	if !ok {
@@ -111,6 +167,16 @@ func (h *Handler) updateStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, value)
 }
 
+// @Summary Получить историю статусов в хронологическом порядке
+// @Description Первая запись создаётся вместе с заказом и содержит статус new.
+// @Tags orders
+// @Produce json
+// @Param id path int64 true "Идентификатор заказа" minimum(1)
+// @Success 200 {array} order.StatusChange
+// @Failure 400 {object} errorResponse "Некорректный идентификатор"
+// @Failure 404 {object} errorResponse "Заказ не найден"
+// @Failure 500 {object} errorResponse "Внутренняя ошибка"
+// @Router /api/v1/orders/{id}/history [get]
 func (h *Handler) orderHistory(w http.ResponseWriter, r *http.Request) {
 	id, ok := readOrderID(w, r)
 	if !ok {
