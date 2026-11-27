@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"example.com/order-service/internal/order"
+	"github.com/go-chi/chi/v5/middleware"
 )
 
 type errorResponse struct {
@@ -26,7 +27,7 @@ func (h *Handler) writeServiceError(w http.ResponseWriter, r *http.Request, err 
 		writeError(w, http.StatusConflict, "INVALID_STATUS_TRANSITION", order.ErrInvalidStatusTransition.Error())
 	default:
 		h.logger.ErrorContext(r.Context(), "order service error",
-			slog.String("request_id", requestID(r.Context())), slog.Any("error", err))
+			slog.String("request_id", middleware.GetReqID(r.Context())), slog.Any("error", err))
 		writeInternalError(w)
 	}
 }

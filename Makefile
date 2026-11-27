@@ -20,6 +20,6 @@ vet:
 	go vet ./...
 
 swagger:
-	go tool swag init -g main.go -d ./cmd/api,./internal/handler,./internal/order --parseInternal --outputTypes json,yaml -o docs
+	swag init -g cmd/api/main.go -o docs
 
 check: fmt vet test build

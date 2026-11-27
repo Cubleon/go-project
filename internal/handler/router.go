@@ -8,9 +8,10 @@ import (
 	"net/http"
 	"strconv"
 
-	"example.com/order-service/docs"
+	_ "example.com/order-service/docs"
 	"example.com/order-service/internal/order"
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 	httpSwagger "github.com/swaggo/http-swagger/v2"
 )
 
@@ -32,6 +33,7 @@ type Handler struct {
 func NewRouter(service OrderService, logger *slog.Logger) http.Handler {
 	h := &Handler{service: service, logger: logger}
 	router := chi.NewRouter()
+	router.Use(middleware.RequestID)
 	router.Use(requestLoggingMiddleware(logger))
 	router.Use(recoveryMiddleware(logger))
 
@@ -52,10 +54,6 @@ func NewRouter(service OrderService, logger *slog.Logger) http.Handler {
 	router.Get(ordersPath+"/{id}", h.getOrder)
 	router.Patch(ordersPath+"/{id}/status", h.updateStatus)
 	router.Get(ordersPath+"/{id}/history", h.orderHistory)
-	router.Get("/swagger/doc.json", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(docs.SwaggerJSON)
-	})
 	router.Get("/swagger/*", httpSwagger.Handler(httpSwagger.URL("/swagger/doc.json")))
 
 	return router

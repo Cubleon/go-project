@@ -6,38 +6,82 @@ HTTP-обработчики на `chi` принимают и возвращаю�
 
 ## Запуск
 
-Требуется Go 1.24 или новее. По умолчанию сервер слушает порт `8080`. Адрес задаётся переменной `HTTP_ADDR`.
+Требуются Go 1.22 или новее и Git.
+
+Из корня проекта подготовьте зависимости и запустите сервер.
 
 ```bash
+go mod tidy
 go run ./cmd/api
 ```
 
-## Работа с API
+По умолчанию сервер слушает порт `8080`. Адрес можно задать переменной `HTTP_ADDR`.
 
-После запуска доступен [Swagger UI](http://localhost:8080/swagger/index.html). Для повторной генерации спецификации используйте `make swagger`.
-
-Первый заказ после запуска получает ID `1`.
+Проверьте доступность запущенного сервиса в другом терминале.
 
 ```bash
-base_url=http://localhost:8080
-curl -fsS "$base_url/health"
-curl -fsS "$base_url/api/v1/orders" \
+curl http://localhost:8080/health
+```
+
+Сервер должен вернуть `200 OK` с телом `{"status":"ok"}`.
+
+## Работа с API
+
+На пустом сервере первый заказ получает ID `1`. Если заказы уже есть, подставьте ID из ответа на создание в команды для конкретного заказа.
+
+### Создать заказ
+
+Сервер вернёт `201 Created` и новый заказ со статусом `new` и итоговой стоимостью `500000`.
+
+```bash
+curl -i http://localhost:8080/api/v1/orders \
   -H 'Content-Type: application/json' \
   -d '{"items":[{"name":"Keyboard","quantity":1,"price":500000}]}'
-curl -fsS "$base_url/api/v1/orders"
-curl -fsS "$base_url/api/v1/orders/1"
-curl -fsS -X PATCH "$base_url/api/v1/orders/1/status" \
+```
+
+### Получить список заказов
+
+Сервер вернёт `200 OK` и массив заказов в порядке создания.
+
+```bash
+curl -i http://localhost:8080/api/v1/orders
+```
+
+### Получить заказ по ID
+
+Сервер вернёт `200 OK` и данные заказа с ID `1`.
+
+```bash
+curl -i http://localhost:8080/api/v1/orders/1
+```
+
+### Изменить статус заказа
+
+Сервер переведёт заказ из `new` в `processing` и вернёт `200 OK` с обновлённым заказом.
+
+```bash
+curl -i -X PATCH http://localhost:8080/api/v1/orders/1/status \
   -H 'Content-Type: application/json' \
   -d '{"status":"processing"}'
-curl -fsS "$base_url/api/v1/orders/1/history"
 ```
+
+### Получить историю статусов
+
+Сервер вернёт `200 OK` и записи о статусах в хронологическом порядке. После предыдущих команд в истории будут `new` и `processing`.
+
+```bash
+curl -i http://localhost:8080/api/v1/orders/1/history
+```
+
+## Swagger
+
+После запуска сервиса документация API доступна в [Swagger UI](http://localhost:8080/swagger/index.html).
 
 ## Проверка
 
 ```bash
 go test ./...
 go test ./internal/service/... -cover
-go test -race ./...
 go vet ./...
 go build ./...
 ```

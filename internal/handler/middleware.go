@@ -1,8 +1,6 @@
 package handler
 
 import (
-	"context"
-	"crypto/rand"
 	"log/slog"
 	"net/http"
 	"runtime/debug"
@@ -11,20 +9,13 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 )
 
-type requestIDKey struct{}
-
-func requestID(ctx context.Context) string {
-	id, _ := ctx.Value(requestIDKey{}).(string)
-	return id
-}
-
 func requestLoggingMiddleware(logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
-			id := rand.Text()
-			ctx := context.WithValue(r.Context(), requestIDKey{}, id)
-			w.Header().Set("X-Request-ID", id)
+			ctx := r.Context()
+			id := middleware.GetReqID(ctx)
+			w.Header().Set(middleware.RequestIDHeader, id)
 			writer := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 			defer func() {
 				status := writer.Status()
@@ -39,7 +30,7 @@ func requestLoggingMiddleware(logger *slog.Logger) func(http.Handler) http.Handl
 					slog.String("request_id", id),
 				)
 			}()
-			next.ServeHTTP(writer, r.WithContext(ctx))
+			next.ServeHTTP(writer, r)
 		})
 	}
 }
@@ -53,7 +44,7 @@ func recoveryMiddleware(logger *slog.Logger) func(http.Handler) http.Handler {
 						panic(recovered)
 					}
 					logger.ErrorContext(r.Context(), "HTTP handler panic",
-						slog.String("request_id", requestID(r.Context())),
+						slog.String("request_id", middleware.GetReqID(r.Context())),
 						slog.Any("panic", recovered),
 						slog.String("stack", string(debug.Stack())),
 					)
