@@ -11,8 +11,8 @@ import (
 )
 
 type errorResponse struct {
-	Error string `json:"error" binding:"required"`
-	Code  string `json:"code" binding:"required"`
+	Error string `json:"error"`
+	Code  string `json:"code"`
 }
 
 func (h *Handler) writeServiceError(w http.ResponseWriter, r *http.Request, err error) {

@@ -6,9 +6,6 @@ definitions:
         type: string
       error:
         type: string
-    required:
-    - code
-    - error
     type: object
   handler.healthResponse:
     properties:
@@ -23,61 +20,31 @@ definitions:
       items:
         items:
           $ref: '#/definitions/order.Item'
-        minItems: 1
         type: array
-    required:
-    - items
     type: object
   order.Item:
     properties:
       name:
-        example: Keyboard
-        minLength: 1
         type: string
       price:
-        example: 500000
-        format: int64
-        minimum: 1
         type: integer
       quantity:
-        example: 1
-        minimum: 1
         type: integer
-    required:
-    - name
-    - price
-    - quantity
     type: object
   order.Order:
     properties:
       created_at:
-        format: date-time
         type: string
       id:
-        example: 1
-        format: int64
-        minimum: 1
         type: integer
       items:
         items:
           $ref: '#/definitions/order.Item'
-        minItems: 1
         type: array
       status:
-        allOf:
-        - $ref: '#/definitions/order.Status'
-        example: new
+        $ref: '#/definitions/order.Status'
       total_price:
-        example: 500000
-        format: int64
-        minimum: 1
         type: integer
-    required:
-    - created_at
-    - id
-    - items
-    - status
-    - total_price
     type: object
   order.Status:
     enum:
@@ -94,24 +61,14 @@ definitions:
   order.StatusChange:
     properties:
       changed_at:
-        format: date-time
         type: string
       status:
-        allOf:
-        - $ref: '#/definitions/order.Status'
-        example: new
-    required:
-    - changed_at
-    - status
+        $ref: '#/definitions/order.Status'
     type: object
   order.UpdateStatusInput:
     properties:
       status:
-        allOf:
-        - $ref: '#/definitions/order.Status'
-        example: processing
-    required:
-    - status
+        $ref: '#/definitions/order.Status'
     type: object
 info:
   contact: {}
@@ -142,7 +99,8 @@ paths:
       - application/json
       description: Рассчитывает общую стоимость и присваивает заказу статус new.
       parameters:
-      - description: Позиции заказа
+      - description: Непустой список items. Для каждой позиции укажите непустое название
+          (name), положительное количество (quantity) и положительную цену (price).
         in: body
         name: body
         required: true
@@ -251,7 +209,7 @@ paths:
         name: id
         required: true
         type: integer
-      - description: Новый статус
+      - description: Новый статус заказа в обязательном поле status
         in: body
         name: body
         required: true

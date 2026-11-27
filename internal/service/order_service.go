@@ -75,7 +75,7 @@ func (s *OrderService) UpdateStatus(ctx context.Context, id int64, status order.
 	if err != nil {
 		return order.Order{}, err
 	}
-	if !current.Status.CanTransitionTo(status) {
+	if !canTransition(current.Status, status) {
 		return order.Order{}, order.ErrInvalidStatusTransition
 	}
 	previousAt := current.CreatedAt
@@ -89,6 +89,17 @@ func (s *OrderService) UpdateStatus(ctx context.Context, id int64, status order.
 	current.Status = status
 	current.History = append(current.History, order.StatusChange{Status: status, ChangedAt: changedAt})
 	return s.repository.Update(ctx, current)
+}
+
+func canTransition(from, to order.Status) bool {
+	switch from {
+	case order.StatusNew:
+		return to == order.StatusProcessing || to == order.StatusCancelled
+	case order.StatusProcessing:
+		return to == order.StatusCompleted || to == order.StatusCancelled
+	default:
+		return false
+	}
 }
 
 func (s *OrderService) History(ctx context.Context, id int64) ([]order.StatusChange, error) {

@@ -56,7 +56,7 @@ const docTemplate = `{
                 "summary": "Создать заказ",
                 "parameters": [
                     {
-                        "description": "Позиции заказа",
+                        "description": "Непустой список items. Для каждой позиции укажите непустое название (name), положительное количество (quantity) и положительную цену (price).",
                         "name": "body",
                         "in": "body",
                         "required": true,
@@ -217,7 +217,7 @@ const docTemplate = `{
                         "required": true
                     },
                     {
-                        "description": "Новый статус",
+                        "description": "Новый статус заказа в обязательном поле status",
                         "name": "body",
                         "in": "body",
                         "required": true,
@@ -289,10 +289,6 @@ const docTemplate = `{
     "definitions": {
         "handler.errorResponse": {
             "type": "object",
-            "required": [
-                "code",
-                "error"
-            ],
             "properties": {
                 "code": {
                     "type": "string"
@@ -316,13 +312,9 @@ const docTemplate = `{
         },
         "order.CreateOrderInput": {
             "type": "object",
-            "required": [
-                "items"
-            ],
             "properties": {
                 "items": {
                     "type": "array",
-                    "minItems": 1,
                     "items": {
                         "$ref": "#/definitions/order.Item"
                     }
@@ -331,70 +323,38 @@ const docTemplate = `{
         },
         "order.Item": {
             "type": "object",
-            "required": [
-                "name",
-                "price",
-                "quantity"
-            ],
             "properties": {
                 "name": {
-                    "type": "string",
-                    "minLength": 1,
-                    "example": "Keyboard"
+                    "type": "string"
                 },
                 "price": {
-                    "type": "integer",
-                    "format": "int64",
-                    "minimum": 1,
-                    "example": 500000
+                    "type": "integer"
                 },
                 "quantity": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "example": 1
+                    "type": "integer"
                 }
             }
         },
         "order.Order": {
             "type": "object",
-            "required": [
-                "created_at",
-                "id",
-                "items",
-                "status",
-                "total_price"
-            ],
             "properties": {
                 "created_at": {
-                    "type": "string",
-                    "format": "date-time"
+                    "type": "string"
                 },
                 "id": {
-                    "type": "integer",
-                    "format": "int64",
-                    "minimum": 1,
-                    "example": 1
+                    "type": "integer"
                 },
                 "items": {
                     "type": "array",
-                    "minItems": 1,
                     "items": {
                         "$ref": "#/definitions/order.Item"
                     }
                 },
                 "status": {
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/order.Status"
-                        }
-                    ],
-                    "example": "new"
+                    "$ref": "#/definitions/order.Status"
                 },
                 "total_price": {
-                    "type": "integer",
-                    "format": "int64",
-                    "minimum": 1,
-                    "example": 500000
+                    "type": "integer"
                 }
             }
         },
@@ -415,38 +375,20 @@ const docTemplate = `{
         },
         "order.StatusChange": {
             "type": "object",
-            "required": [
-                "changed_at",
-                "status"
-            ],
             "properties": {
                 "changed_at": {
-                    "type": "string",
-                    "format": "date-time"
+                    "type": "string"
                 },
                 "status": {
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/order.Status"
-                        }
-                    ],
-                    "example": "new"
+                    "$ref": "#/definitions/order.Status"
                 }
             }
         },
         "order.UpdateStatusInput": {
             "type": "object",
-            "required": [
-                "status"
-            ],
             "properties": {
                 "status": {
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/order.Status"
-                        }
-                    ],
-                    "example": "processing"
+                    "$ref": "#/definitions/order.Status"
                 }
             }
         }

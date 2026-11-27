@@ -78,7 +78,7 @@ func (h *Handler) health(w http.ResponseWriter, _ *http.Request) {
 // @Tags orders
 // @Accept json
 // @Produce json
-// @Param body body order.CreateOrderInput true "Позиции заказа"
+// @Param body body order.CreateOrderInput true "Непустой список items. Для каждой позиции укажите непустое название (name), положительное количество (quantity) и положительную цену (price)."
 // @Success 201 {object} order.Order
 // @Header 201 {string} Location "Путь к созданному заказу"
 // @Failure 400 {object} errorResponse "Некорректный JSON или невалидные позиции"
@@ -141,7 +141,7 @@ func (h *Handler) getOrder(w http.ResponseWriter, r *http.Request) {
 // @Accept json
 // @Produce json
 // @Param id path int64 true "Идентификатор заказа" minimum(1)
-// @Param body body order.UpdateStatusInput true "Новый статус"
+// @Param body body order.UpdateStatusInput true "Новый статус заказа в обязательном поле status"
 // @Success 200 {object} order.Order
 // @Failure 400 {object} errorResponse "Некорректный идентификатор, JSON или статус"
 // @Failure 404 {object} errorResponse "Заказ не найден"
