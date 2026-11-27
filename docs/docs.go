@@ -295,11 +295,9 @@ const docTemplate = `{
             ],
             "properties": {
                 "code": {
-                    "description": "Машиночитаемый код ошибки.",
                     "type": "string"
                 },
                 "error": {
-                    "description": "Описание ошибки.",
                     "type": "string"
                 }
             }

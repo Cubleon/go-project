@@ -68,7 +68,6 @@ func (s *OrderService) UpdateStatus(ctx context.Context, id int64, status order.
 		return order.Order{}, order.ErrInvalidStatus
 	}
 
-	// Keep the read, transition check, and write together across concurrent requests.
 	s.statusMu.Lock()
 	defer s.statusMu.Unlock()
 

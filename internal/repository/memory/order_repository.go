@@ -10,19 +10,24 @@ import (
 
 type OrderRepository struct {
 	mu     sync.RWMutex
-	orders []order.Order // Orders are stored in creation order. IDs start at 1.
+	items  []order.Order
+	nextID int64
 }
 
 func NewOrderRepository() *OrderRepository {
-	return &OrderRepository{}
+	return &OrderRepository{
+		items:  make([]order.Order, 0),
+		nextID: 1,
+	}
 }
 
 func (r *OrderRepository) Create(_ context.Context, value order.Order) (order.Order, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	value.ID = int64(len(r.orders)) + 1
-	r.orders = append(r.orders, cloneOrder(value))
+	value.ID = r.nextID
+	r.items = append(r.items, cloneOrder(value))
+	r.nextID++
 	return cloneOrder(value), nil
 }
 
@@ -30,18 +35,18 @@ func (r *OrderRepository) GetByID(_ context.Context, id int64) (order.Order, err
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	if id <= 0 || id > int64(len(r.orders)) {
+	if id <= 0 || id > int64(len(r.items)) {
 		return order.Order{}, order.ErrOrderNotFound
 	}
-	return cloneOrder(r.orders[id-1]), nil
+	return cloneOrder(r.items[id-1]), nil
 }
 
 func (r *OrderRepository) List(_ context.Context) ([]order.Order, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	orders := make([]order.Order, len(r.orders))
-	for index, value := range r.orders {
+	orders := make([]order.Order, len(r.items))
+	for index, value := range r.items {
 		orders[index] = cloneOrder(value)
 	}
 	return orders, nil
@@ -51,10 +56,10 @@ func (r *OrderRepository) Update(_ context.Context, value order.Order) (order.Or
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if value.ID <= 0 || value.ID > int64(len(r.orders)) {
+	if value.ID <= 0 || value.ID > int64(len(r.items)) {
 		return order.Order{}, order.ErrOrderNotFound
 	}
-	r.orders[value.ID-1] = cloneOrder(value)
+	r.items[value.ID-1] = cloneOrder(value)
 	return cloneOrder(value), nil
 }
 

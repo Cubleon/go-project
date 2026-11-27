@@ -49,7 +49,7 @@ func recoveryMiddleware(logger *slog.Logger) func(http.Handler) http.Handler {
 						slog.String("stack", string(debug.Stack())),
 					)
 					if writer, ok := w.(middleware.WrapResponseWriter); ok && writer.Status() != 0 {
-						panic(http.ErrAbortHandler) // The response has already started.
+						panic(http.ErrAbortHandler)
 					}
 					w.Header().Del("Content-Length")
 					writeInternalError(w)
