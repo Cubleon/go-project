@@ -1,8 +1,13 @@
 # Сервис заказов
 
-REST API для создания заказов, получения заказа и списка заказов, изменения статусов и просмотра истории. Заказ создаётся в статусе `new` и может перейти в `processing` или `cancelled`. Из `processing` можно перейти в `completed` или `cancelled`. Сумма рассчитывается по ценам и количеству позиций. Цены хранятся в минимальных денежных единицах.
+## Структура проекта
 
-HTTP-обработчики на `chi` принимают и возвращают JSON. Слой `service` проверяет данные и переходы статусов, а потокобезопасный репозиторий хранит заказы в памяти до перезапуска. Журнал запросов пишется в JSON через `log/slog`.
+- `cmd/api/` — запуск HTTP-сервера.
+- `internal/handler/` — маршруты API, обработка запросов и middleware.
+- `internal/order/` — модели заказов, ошибки и интерфейс репозитория.
+- `internal/repository/memory/` — хранение заказов в памяти.
+- `internal/service/` — бизнес-логика заказов и модульные тесты.
+- `docs/` — сгенерированная документация Swagger.
 
 ## Запуск
 
@@ -27,51 +32,16 @@ curl http://localhost:8080/health
 
 ## Работа с API
 
-На пустом сервере первый заказ получает ID `1`. Если заказы уже есть, подставьте ID из ответа на создание в команды для конкретного заказа.
+Для запросов к конкретному заказу подставьте `id` из ответа на создание. У первого заказа после запуска `id` равен `1`.
 
-### Создать заказ
-
-Сервер вернёт `201 Created` и новый заказ со статусом `new` и итоговой стоимостью `500000`.
-
-```bash
-curl -i http://localhost:8080/api/v1/orders \
-  -H 'Content-Type: application/json' \
-  -d '{"items":[{"name":"Keyboard","quantity":1,"price":500000}]}'
-```
-
-### Получить список заказов
-
-Сервер вернёт `200 OK` и массив заказов в порядке создания.
-
-```bash
-curl -i http://localhost:8080/api/v1/orders
-```
-
-### Получить заказ по ID
-
-Сервер вернёт `200 OK` и данные заказа с ID `1`.
-
-```bash
-curl -i http://localhost:8080/api/v1/orders/1
-```
-
-### Изменить статус заказа
-
-Сервер переведёт заказ из `new` в `processing` и вернёт `200 OK` с обновлённым заказом.
-
-```bash
-curl -i -X PATCH http://localhost:8080/api/v1/orders/1/status \
-  -H 'Content-Type: application/json' \
-  -d '{"status":"processing"}'
-```
-
-### Получить историю статусов
-
-Сервер вернёт `200 OK` и записи о статусах в хронологическом порядке. После предыдущих команд в истории будут `new` и `processing`.
-
-```bash
-curl -i http://localhost:8080/api/v1/orders/1/history
-```
+| Метод | Маршрут | Назначение | Команда для проверки |
+| --- | --- | --- | --- |
+| `GET` | `/health` | Проверяет доступность сервиса и возвращает `200 OK` | `curl -i http://localhost:8080/health` |
+| `POST` | `/api/v1/orders` | Создаёт заказ в статусе `new` и возвращает `201 Created` | `curl -i http://localhost:8080/api/v1/orders -H 'Content-Type: application/json' -d '{"items":[{"name":"Keyboard","quantity":1,"price":500000}]}'` |
+| `GET` | `/api/v1/orders` | Возвращает список заказов в порядке создания | `curl -i http://localhost:8080/api/v1/orders` |
+| `GET` | `/api/v1/orders/{id}` | Возвращает заказ по ID | `curl -i http://localhost:8080/api/v1/orders/1` |
+| `PATCH` | `/api/v1/orders/{id}/status` | Меняет статус заказа с `new` на `processing` в этом примере | `curl -i -X PATCH http://localhost:8080/api/v1/orders/1/status -H 'Content-Type: application/json' -d '{"status":"processing"}'` |
+| `GET` | `/api/v1/orders/{id}/history` | Возвращает историю статусов в хронологическом порядке | `curl -i http://localhost:8080/api/v1/orders/1/history` |
 
 ## Swagger
 
