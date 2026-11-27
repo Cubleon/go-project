@@ -47,6 +47,12 @@ curl http://localhost:8080/health
 
 После запуска сервиса документация API доступна в [Swagger UI](http://localhost:8080/swagger/index.html).
 
+Для обновления документации Swagger используйте следующую команду.
+
+```bash
+swag init -g cmd/api/main.go -o docs
+```
+
 ## Проверка
 
 ```bash
