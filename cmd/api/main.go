@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"os/signal"
@@ -45,7 +46,9 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 	connection, err := grpc.NewClient(envOrDefault("ORDERS_GRPC_TARGET", "127.0.0.1:50051"),
-		grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithNoProxy(), grpc.WithUnaryInterceptor(rpcTimeout))
+		grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithNoProxy(), grpc.WithUnaryInterceptor(rpcTimeout),
+		// The existing REST list returns all orders in one response.
+		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(math.MaxInt32)))
 	if err != nil {
 		return fmt.Errorf("connect to order service: %w", err)
 	}

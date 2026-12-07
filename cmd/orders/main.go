@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"os"
 	"os/signal"
@@ -62,7 +63,8 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return fmt.Errorf("listen for gRPC: %w", err)
 	}
 	defer listener.Close()
-	server := grpc.NewServer()
+	// Match the gRPC send limit for orders submitted through the REST gateway.
+	server := grpc.NewServer(grpc.MaxRecvMsgSize(math.MaxInt32))
 	orders := service.NewOrderService(postgres.NewOrderRepository(db))
 	orderpb.RegisterOrdersServer(server, orderrpc.NewServer(orders, logger))
 	readiness := health.NewServer()
