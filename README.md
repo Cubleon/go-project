@@ -8,17 +8,16 @@ REST API на Go 1.22 создаёт и читает заказы, меняет 
 
 ## Запуск через Docker Compose
 
-Выполните из корня репозитория с установленным Docker Compose.
+Для демонстрации понадобятся Docker Compose, `curl` и `jq`. Выполняйте команды из корня репозитория в одном терминале, чтобы сохранить переменные с адресом API, токенами и ID заказа.
 
 ```bash
-docker compose up
+docker compose up -d --wait
+docker compose ps -a
+BASE_URL="http://$(docker compose port api 8080)"
+curl -isS "$BASE_URL/health"
 ```
 
-В другом терминале проверьте API.
-
-```bash
-curl -fsS http://127.0.0.1:8080/health
-```
+`GET /health` вернёт `200 OK` и `{"status":"ok"}`. Команда `docker compose up` запускает тот же набор контейнеров с выводом логов в терминал.
 
 Compose дожидается PostgreSQL, выполняет миграции, затем запускает gRPC-сервис и HTTP API. Порт API опубликован на `127.0.0.1`. По умолчанию для локальной работы используются следующие учётные данные.
 
@@ -30,13 +29,25 @@ Compose дожидается PostgreSQL, выполняет миграции, з
 
 Порт, пароли и ключ подписи JWT можно переопределить в `.env` на основе [`.env.example`](.env.example). Для уже созданного тома PostgreSQL укажите пароль пользователя `orders`, заданный при инициализации базы.
 
-Откройте [Swagger UI](http://127.0.0.1:8080/swagger/index.html). Команды ниже показывают состояние, результат миграции и остановку сервисов с сохранением данных в томе PostgreSQL.
+### Миграции, gRPC и Swagger
+
+Покажите версию схемы и повторный запуск миграций. Для текущей схемы `version` равен `1`, а `dirty` равен `f`. Повторный запуск выводит `no change`.
 
 ```bash
-docker compose ps -a
 docker compose logs migrate
-docker compose stop
-docker compose logs api orders
+docker compose exec -T db psql -X -U orders -d orders \
+  -c 'SELECT version, dirty FROM schema_migrations;'
+docker compose run --rm --no-deps migrate
+```
+
+Проверьте gRPC-сервис отдельным вызовом стандартного gRPC health check. Затем откройте [Swagger UI](http://127.0.0.1:8080/swagger/index.html) или выведите все семь HTTP-операций из спецификации.
+
+```bash
+docker compose exec -T orders /usr/local/bin/order-backend -healthcheck=127.0.0.1:50051
+curl -fsS "$BASE_URL/swagger/doc.json" | jq -r '
+  .paths | to_entries[] | .key as $path |
+  .value | keys[] | "\(ascii_upcase) \($path)"
+'
 ```
 
 ## Доступ и маршруты
@@ -53,27 +64,172 @@ docker compose logs api orders
 | PATCH | `/api/v1/orders/{id}/status` | `admin` | 200 |
 | GET | `/api/v1/orders/{id}/history` | `admin`, `reader` | 200 |
 
-Для примера в терминале понадобится `jq`. Если вы изменили порт или учётные данные в `.env`, подставьте свои значения в команды.
+### Выдача токенов
+
+Блок получает токены обеих ролей и показывает тип токена и время жизни. Если задали другие учётные данные при запуске, подставьте их в команды. Для обновления истёкших токенов повторите этот блок.
 
 ```bash
-BASE_URL="http://127.0.0.1:${HTTP_PORT:-8080}"
-ADMIN_TOKEN=$(curl -fsS -X POST -u "${ADMIN_USERNAME:-admin}:${ADMIN_PASSWORD:-admin-dev-password}" \
-  "$BASE_URL/api/v1/auth/token" | jq -er .access_token)
-READER_TOKEN=$(curl -fsS -X POST -u "${READER_USERNAME:-reader}:${READER_PASSWORD:-reader-dev-password}" \
-  "$BASE_URL/api/v1/auth/token" | jq -er .access_token)
-
-ORDER_ID=$(curl -fsS -X POST "$BASE_URL/api/v1/orders" \
-  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"items":[{"name":"Keyboard","quantity":2,"price":500000}]}' | jq -er .id)
-curl -fsS "$BASE_URL/api/v1/orders" -H "Authorization: Bearer $READER_TOKEN"
-curl -fsS "$BASE_URL/api/v1/orders/$ORDER_ID" -H "Authorization: Bearer $READER_TOKEN"
-curl -fsS -X PATCH "$BASE_URL/api/v1/orders/$ORDER_ID/status" \
-  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"status":"processing"}'
-curl -fsS "$BASE_URL/api/v1/orders/$ORDER_ID/history" -H "Authorization: Bearer $READER_TOKEN"
+TOKEN_URL="$BASE_URL/api/v1/auth/token"
+ADMIN_AUTH=$(curl -fsS -D /dev/stderr -X POST \
+  -u "${ADMIN_USERNAME:-admin}:${ADMIN_PASSWORD:-admin-dev-password}" "$TOKEN_URL")
+READER_AUTH=$(curl -fsS -X POST \
+  -u "${READER_USERNAME:-reader}:${READER_PASSWORD:-reader-dev-password}" "$TOKEN_URL")
+ADMIN_TOKEN=$(printf '%s\n' "$ADMIN_AUTH" | jq -er .access_token)
+READER_TOKEN=$(printf '%s\n' "$READER_AUTH" | jq -er .access_token)
+printf '%s\n' "$ADMIN_AUTH" | jq '{token_type, expires_in}'
 ```
 
-Цена передаётся целым числом в копейках. Заказ начинается со статуса `new`. Допустимы переходы `new → processing`, `new → cancelled`, `processing → completed` и `processing → cancelled`. Ошибки имеют поля `error` и `code`. Неверные данные дают `400`, отсутствующий или недействительный токен — `401`, недостаточные права — `403`, отсутствующий заказ — `404`, недопустимый переход — `409`.
+### Создание, чтение и смена статусов
+
+Администратор создаёт заказ, а `reader` читает список, заказ по ID и историю. Проверьте `201 Created`, заголовок `Location`, сумму `1000000` копеек и последовательность `new → processing → completed`. Функция `create_order` также используется в демонстрации остановки.
+
+```bash
+ORDERS_URL="$BASE_URL/api/v1/orders"
+create_order() {
+  curl -fsS -D /dev/stderr -X POST "$ORDERS_URL" \
+    -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+    -d '{"items":[{"name":"Keyboard","quantity":2,"price":500000}]}'
+}
+
+CREATED_ORDER=$(create_order)
+printf '%s\n' "$CREATED_ORDER" | jq .
+ORDER_ID=$(printf '%s\n' "$CREATED_ORDER" | jq -er .id)
+ORDER_URL="$ORDERS_URL/$ORDER_ID"
+
+curl -isS "$ORDERS_URL" -H "Authorization: Bearer $READER_TOKEN"
+curl -isS "$ORDER_URL" -H "Authorization: Bearer $READER_TOKEN"
+curl -isS -X PATCH "$ORDER_URL/status" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"status":"processing"}'
+curl -isS -X PATCH "$ORDER_URL/status" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"status":"completed"}'
+curl -isS "$ORDER_URL/history" -H "Authorization: Bearer $READER_TOKEN"
+```
+
+Цена передаётся целым числом в копейках. Допустимы переходы `new → processing`, `new → cancelled`, `processing → completed` и `processing → cancelled`.
+
+### Ошибочные сценарии
+
+Каждый вызов показывает HTTP-статус и тело с полями `error` и `code`.
+
+```bash
+# 400 INVALID_ORDER — пустой список позиций
+curl -isS -X POST "$ORDERS_URL" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"items":[]}'
+
+# 401 INVALID_CREDENTIALS — запрос токена без HTTP Basic
+curl -isS -X POST "$TOKEN_URL"
+
+# 401 UNAUTHORIZED — чтение без JWT
+curl -isS "$ORDERS_URL"
+
+# 403 FORBIDDEN — изменение статуса с ролью reader
+curl -isS -X PATCH "$ORDER_URL/status" \
+  -H "Authorization: Bearer $READER_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"status":"cancelled"}'
+
+# 404 ORDER_NOT_FOUND — заказ с отсутствующим ID
+curl -isS "$ORDERS_URL/9223372036854775807" -H "Authorization: Bearer $READER_TOKEN"
+
+# 409 INVALID_STATUS_TRANSITION — попытка отменить завершённый заказ
+curl -isS -X PATCH "$ORDER_URL/status" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"status":"cancelled"}'
+```
+
+Отдельно можно показать `500 INTERNAL_ERROR`, временно остановив gRPC-сервис. Шлюз продолжит отвечать `200` на `/health`.
+
+```bash
+docker compose stop orders
+curl -isS "$ORDERS_URL" -H "Authorization: Bearer $READER_TOKEN"
+curl -isS "$BASE_URL/health"
+docker compose up -d --wait orders
+```
+
+### Данные в PostgreSQL
+
+Покажите заказ, его позиции и историю напрямую в БД. `ORDER_ID` берётся из ответа `POST /api/v1/orders`.
+
+```bash
+docker compose exec -T db psql -X -U orders -d orders \
+  -v ON_ERROR_STOP=1 -v order_id="$ORDER_ID" <<'SQL'
+SELECT id, total_price, status FROM orders WHERE id = :'order_id';
+SELECT position, name, quantity, price FROM order_items
+WHERE order_id = :'order_id' ORDER BY position;
+SELECT status, changed_at FROM order_status_history
+WHERE order_id = :'order_id' ORDER BY id;
+SQL
+```
+
+## Graceful shutdown и перезапуск
+
+Запустите блок целиком после получения токенов и объявления `create_order`. Он создаёт новый заказ, на четыре секунды блокирует его строку в PostgreSQL и запускает `PATCH` в фоне. Когда запрос ждёт блокировку, Compose отправляет HTTP-шлюзу `SIGTERM`. После снятия блокировки запрос должен вернуть `200 OK` со статусом `processing`, а процесс шлюза завершится с кодом `0`.
+
+```bash
+(
+  set -eu
+  demo_id=$(create_order | jq -er .id)
+
+  sql() {
+    docker compose exec -T db psql -X -qAt -v ON_ERROR_STOP=1 -U orders -d orders "$@"
+  }
+
+  wait_for_db() {
+    for attempt in {1..20}; do
+      if [ "$(sql -c "$1")" = t ]; then
+        return 0
+      fi
+      sleep 0.1
+    done
+    printf '%s\n' 'Не дождались нужного состояния PostgreSQL.' >&2
+    return 1
+  }
+
+  sql -v order_id="$demo_id" >/dev/null <<'SQL' &
+SET application_name = 'defense-graceful';
+BEGIN;
+SELECT id FROM orders WHERE id = :'order_id' FOR UPDATE;
+SELECT pg_sleep(4);
+COMMIT;
+SQL
+  lock_pid=$!
+  wait_for_db "SELECT EXISTS (SELECT FROM pg_stat_activity
+    WHERE application_name = 'defense-graceful' AND wait_event = 'PgSleep')"
+
+  curl -fsS -D /dev/stderr -X PATCH "$ORDERS_URL/$demo_id/status" \
+    -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+    -d '{"status":"processing"}' &
+  request_pid=$!
+  wait_for_db "SELECT EXISTS (SELECT FROM pg_stat_activity
+    WHERE wait_event_type = 'Lock' AND query LIKE 'SELECT id FROM orders WHERE id = % FOR UPDATE')"
+
+  docker compose kill --signal SIGTERM api
+  wait "$request_pid"
+  wait "$lock_pid"
+  docker compose wait api
+  docker compose stop orders
+  docker compose logs --tail=20 api orders
+)
+```
+
+В логах шлюза после ответа `200` появится `HTTP server shut down`. Сервис заказов запишет `order gRPC server shut down`. Шлюз и gRPC-сервис ждут активные запросы до десяти секунд.
+
+Проверьте сохранность исходного заказа и истории после остановки всего стека. `jq` вернёт `true` для последовательности `new`, `processing`, `completed`.
+
+```bash
+docker compose stop
+docker compose up -d --wait
+BASE_URL="http://$(docker compose port api 8080)"
+ORDERS_URL="$BASE_URL/api/v1/orders"
+ORDER_URL="$ORDERS_URL/$ORDER_ID"
+curl -fsS "$ORDER_URL" -H "Authorization: Bearer $READER_TOKEN" | jq .
+curl -fsS "$ORDER_URL/history" -H "Authorization: Bearer $READER_TOKEN" |
+  jq -e '[.[].status] == ["new", "processing", "completed"]'
+```
+
+После демонстрации `docker compose down` удалит контейнеры, сохранив том PostgreSQL.
 
 ## PostgreSQL и запуск без Compose
 
@@ -114,11 +270,31 @@ go vet ./...
 go build ./...
 ```
 
-API-тесты проходят через настоящий gRPC-канал с хранилищем в памяти. Для интеграционных тестов укажите URL отдельной PostgreSQL, в которой пользователь может создавать схемы, и добавьте `migrate` в `PATH`.
+API-тесты проходят через настоящий gRPC-канал с хранилищем в памяти. Блок ниже поднимает отдельную PostgreSQL на случайном локальном порту, проверяет `up → down → up` и запускает интеграционные тесты. Готовый бинарник `migrate` версии `4.20.1` должен быть в `PATH`. [Релиз golang-migrate](https://github.com/golang-migrate/migrate/releases/tag/v4.20.1)
 
 ```bash
-export TEST_DATABASE_URL='postgres://orders@127.0.0.1:5432/orders_test?sslmode=disable'
-make test-integration
+(
+  set -eu
+  test_db=$(docker run -d --rm -p 127.0.0.1::5432 \
+    -e POSTGRES_USER=orders -e POSTGRES_PASSWORD=orders-dev-password \
+    -e POSTGRES_DB=orders_test postgres:17-alpine)
+  trap 'docker stop "$test_db" >/dev/null' EXIT
+
+  for attempt in {1..20}; do
+    if docker exec "$test_db" pg_isready -q -h 127.0.0.1 -U orders -d orders_test; then
+      break
+    fi
+    sleep 1
+  done
+  docker exec "$test_db" pg_isready -h 127.0.0.1 -U orders -d orders_test
+
+  test_addr=$(docker port "$test_db" 5432/tcp)
+  export DATABASE_URL="postgres://orders:orders-dev-password@$test_addr/orders_test?sslmode=disable"
+  make migrate-up
+  make migrate-down
+  make migrate-up
+  TEST_DATABASE_URL="$DATABASE_URL" make test-integration
+)
 ```
 
 Интеграционные тесты проверяют `up/down`, сохранение заказа с позициями и историей, откат при ошибке и блокировки при конкурирующих сменах статуса. Если системный загрузчик macOS выдаёт `missing LC_UUID` для бинарника Go 1.22, для локальных команд используйте `CGO_ENABLED=1` и `GOFLAGS=-ldflags=-linkmode=external` с установленными инструментами Xcode.
