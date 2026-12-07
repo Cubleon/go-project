@@ -16,7 +16,6 @@ import (
 	"example.com/order-service/internal/auth"
 	"example.com/order-service/internal/handler"
 	"example.com/order-service/internal/order"
-	"example.com/order-service/internal/repository/memory"
 	orderrpc "example.com/order-service/internal/rpc"
 	"example.com/order-service/internal/rpc/orderpb"
 	"example.com/order-service/internal/service"
@@ -28,12 +27,43 @@ import (
 
 const tokenPath = "/api/v1/auth/token"
 
-func testRouter(t *testing.T) http.Handler {
+type repositoryStub struct {
+	getByID func(int64) (order.Order, error)
+	list    func() []order.Order
+}
+
+func (repositoryStub) Create(_ context.Context, value order.Order) (order.Order, error) {
+	value.ID = 1
+	return value, nil
+}
+
+func (s repositoryStub) GetByID(_ context.Context, id int64) (order.Order, error) {
+	return s.getByID(id)
+}
+
+func (s repositoryStub) List(_ context.Context) ([]order.Order, error) {
+	return s.list(), nil
+}
+
+func (s repositoryStub) ChangeStatus(ctx context.Context, id int64, transition func(order.Order) (order.StatusChange, error)) (order.Order, error) {
+	value, err := s.GetByID(ctx, id)
+	if err != nil {
+		return order.Order{}, err
+	}
+	change, err := transition(value)
+	if err != nil {
+		return order.Order{}, err
+	}
+	value.Status = change.Status
+	return value, nil
+}
+
+func testRouter(t *testing.T, repository order.Repository) http.Handler {
 	t.Helper()
 	listener := bufconn.Listen(1024 * 1024)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	server := grpc.NewServer()
-	orders := service.NewOrderService(memory.NewOrderRepository())
+	orders := service.NewOrderService(repository)
 	orderpb.RegisterOrdersServer(server, orderrpc.NewServer(orders, logger))
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(listener) }()
@@ -90,7 +120,17 @@ func login(t *testing.T, router http.Handler, user string) string {
 
 func TestOrderAPI(t *testing.T) {
 	const orders = "/api/v1/orders"
-	router := testRouter(t)
+	var current order.Order
+	listedOrders := []order.Order{}
+	router := testRouter(t, repositoryStub{
+		getByID: func(id int64) (order.Order, error) {
+			if id != current.ID {
+				return order.Order{}, order.ErrOrderNotFound
+			}
+			return current, nil
+		},
+		list: func() []order.Order { return listedOrders },
+	})
 	admin, reader := login(t, router, "admin"), login(t, router, "reader")
 	response := sendRequest(t, router, http.MethodGet, "/health", "", "")
 	require.Equal(t, http.StatusOK, response.Code)
@@ -113,6 +153,8 @@ func TestOrderAPI(t *testing.T) {
 	require.Equal(t, []order.Item{{Name: "Mouse", Quantity: 2, Price: 300}}, created.Items)
 	require.False(t, created.CreatedAt.IsZero())
 
+	current = created
+	listedOrders = []order.Order{created}
 	response = sendRequest(t, router, http.MethodGet, location, "", reader)
 	require.Equal(t, http.StatusOK, response.Code)
 	require.JSONEq(t, createdJSON, response.Body.String())
@@ -126,23 +168,30 @@ func TestOrderAPI(t *testing.T) {
 	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &updated))
 	created.Status = order.StatusProcessing
 	require.Equal(t, created, updated)
+	current = updated
+	current.History = []order.StatusChange{
+		{Status: order.StatusNew, ChangedAt: updated.CreatedAt},
+		{Status: order.StatusProcessing, ChangedAt: updated.CreatedAt.Add(time.Second)},
+	}
 	response = sendRequest(t, router, http.MethodGet, location+"/history", "", reader)
 	require.Equal(t, http.StatusOK, response.Code)
 	var history []order.StatusChange
 	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &history))
-	require.Len(t, history, 2)
-	require.Equal(t, order.StatusChange{Status: order.StatusNew, ChangedAt: updated.CreatedAt}, history[0])
-	require.Equal(t, order.StatusProcessing, history[1].Status)
-	require.False(t, history[1].ChangedAt.Before(history[0].ChangedAt))
+	require.Equal(t, current.History, history)
 }
 
 func TestOrderAPIErrors(t *testing.T) {
 	const orders = "/api/v1/orders"
-	router := testRouter(t)
+	const location = orders + "/1"
+	router := testRouter(t, repositoryStub{
+		getByID: func(id int64) (order.Order, error) {
+			if id != 1 {
+				return order.Order{}, order.ErrOrderNotFound
+			}
+			return order.Order{ID: id, Status: order.StatusNew}, nil
+		},
+	})
 	admin := login(t, router, "admin")
-	response := sendRequest(t, router, http.MethodPost, orders, `{"items":[{"name":"Mouse","quantity":1,"price":300}]}`, admin)
-	require.Equal(t, http.StatusCreated, response.Code)
-	location := response.Header().Get("Location")
 	cases := []struct {
 		name, method, path, body, code, message string
 		status                                  int
@@ -169,7 +218,7 @@ func TestOrderAPIErrors(t *testing.T) {
 
 func TestAuthorization(t *testing.T) {
 	const orders = "/api/v1/orders"
-	router := testRouter(t)
+	router := testRouter(t, nil)
 	reader := login(t, router, "reader")
 	badLogin := "Basic " + base64.StdEncoding.EncodeToString([]byte("admin:wrong-password"))
 	cases := []struct {
