@@ -59,6 +59,36 @@ func NewRouter(service OrderService, logger *slog.Logger, tokens *auth.Tokens) h
 	reader.Get(ordersPath+"/{id}", h.getOrder)
 	admin.Patch(ordersPath+"/{id}/status", h.updateStatus)
 	reader.Get(ordersPath+"/{id}/history", h.orderHistory)
+
+	// @Summary Перейти к Swagger UI
+	// @Tags swagger
+	// @Success 301 "Перенаправление на /swagger/index.html"
+	// @Header 301 {string} Location "Адрес страницы Swagger UI"
+	// @Router /swagger/ [get]
+
+	// @Summary Открыть страницу Swagger UI
+	// @Tags swagger
+	// @Produce html
+	// @Success 200 {string} string "HTML-страница"
+	// @Router /swagger/index.html [get]
+
+	// @Summary Получить спецификацию Swagger
+	// @Tags swagger
+	// @Produce json,plain
+	// @Success 200 {object} object "Спецификация Swagger 2.0"
+	// @Failure 500 {string} string "Спецификация недоступна"
+	// @Router /swagger/doc.json [get]
+
+	// @Summary Загрузить статический ресурс Swagger UI
+	// @Tags swagger
+	// @Produce html,plain,text/css,application/javascript,application/json,image/png,application/octet-stream
+	// @Param asset path string true "Имя файла Swagger UI" example(swagger-ui.css)
+	// @Success 200 {file} file
+	// @Success 206 {file} file "Часть файла по заголовку Range"
+	// @Failure 404 {string} string "Файл не найден"
+	// @Failure 416 {string} string "Диапазон за пределами файла"
+	// @Failure 500 {string} string "Не удалось прочитать файл"
+	// @Router /swagger/{asset} [get]
 	router.Get("/swagger/*", httpSwagger.Handler(httpSwagger.URL("/swagger/doc.json")))
 
 	return router
@@ -89,6 +119,7 @@ func (h *Handler) health(w http.ResponseWriter, _ *http.Request) {
 // @Header 201 {string} Location "Путь к созданному заказу"
 // @Failure 400 {object} errorResponse "Некорректный JSON или невалидные позиции"
 // @Failure 401 {object} errorResponse "Требуется действительный токен"
+// @Header 401 {string} WWW-Authenticate "Схема Bearer"
 // @Failure 403 {object} errorResponse "Требуется роль admin"
 // @Failure 500 {object} errorResponse "Внутренняя ошибка"
 // @Router /api/v1/orders [post]
@@ -112,6 +143,7 @@ func (h *Handler) createOrder(w http.ResponseWriter, r *http.Request) {
 // @Produce json
 // @Success 200 {array} order.Order
 // @Failure 401 {object} errorResponse "Требуется действительный токен"
+// @Header 401 {string} WWW-Authenticate "Схема Bearer"
 // @Failure 500 {object} errorResponse "Внутренняя ошибка"
 // @Router /api/v1/orders [get]
 func (h *Handler) listOrders(w http.ResponseWriter, r *http.Request) {
@@ -131,6 +163,7 @@ func (h *Handler) listOrders(w http.ResponseWriter, r *http.Request) {
 // @Success 200 {object} order.Order
 // @Failure 400 {object} errorResponse "Некорректный идентификатор"
 // @Failure 401 {object} errorResponse "Требуется действительный токен"
+// @Header 401 {string} WWW-Authenticate "Схема Bearer"
 // @Failure 404 {object} errorResponse "Заказ не найден"
 // @Failure 500 {object} errorResponse "Внутренняя ошибка"
 // @Router /api/v1/orders/{id} [get]
@@ -158,6 +191,7 @@ func (h *Handler) getOrder(w http.ResponseWriter, r *http.Request) {
 // @Success 200 {object} order.Order
 // @Failure 400 {object} errorResponse "Некорректный идентификатор, JSON или статус"
 // @Failure 401 {object} errorResponse "Требуется действительный токен"
+// @Header 401 {string} WWW-Authenticate "Схема Bearer"
 // @Failure 403 {object} errorResponse "Требуется роль admin"
 // @Failure 404 {object} errorResponse "Заказ не найден"
 // @Failure 409 {object} errorResponse "Переход в указанный статус недопустим"
@@ -189,6 +223,7 @@ func (h *Handler) updateStatus(w http.ResponseWriter, r *http.Request) {
 // @Success 200 {array} order.StatusChange
 // @Failure 400 {object} errorResponse "Некорректный идентификатор"
 // @Failure 401 {object} errorResponse "Требуется действительный токен"
+// @Header 401 {string} WWW-Authenticate "Схема Bearer"
 // @Failure 404 {object} errorResponse "Заказ не найден"
 // @Failure 500 {object} errorResponse "Внутренняя ошибка"
 // @Router /api/v1/orders/{id}/history [get]

@@ -6,6 +6,9 @@ definitions:
         type: string
       error:
         type: string
+    required:
+    - code
+    - error
     type: object
   handler.healthResponse:
     properties:
@@ -25,37 +28,64 @@ definitions:
       token_type:
         example: Bearer
         type: string
+    required:
+    - access_token
+    - expires_in
+    - token_type
     type: object
   order.CreateOrderInput:
     properties:
       items:
         items:
           $ref: '#/definitions/order.Item'
+        minItems: 1
         type: array
+    required:
+    - items
     type: object
   order.Item:
     properties:
       name:
+        minLength: 1
         type: string
       price:
+        format: int64
+        minimum: 1
         type: integer
       quantity:
+        minimum: 1
         type: integer
+    required:
+    - name
+    - price
+    - quantity
     type: object
   order.Order:
     properties:
       created_at:
+        format: date-time
         type: string
       id:
+        format: int64
+        minimum: 1
         type: integer
       items:
         items:
           $ref: '#/definitions/order.Item'
+        minItems: 1
         type: array
       status:
         $ref: '#/definitions/order.Status'
       total_price:
+        format: int64
+        minimum: 1
         type: integer
+    required:
+    - created_at
+    - id
+    - items
+    - status
+    - total_price
     type: object
   order.Status:
     enum:
@@ -72,14 +102,20 @@ definitions:
   order.StatusChange:
     properties:
       changed_at:
+        format: date-time
         type: string
       status:
         $ref: '#/definitions/order.Status'
+    required:
+    - changed_at
+    - status
     type: object
   order.UpdateStatusInput:
     properties:
       status:
         $ref: '#/definitions/order.Status'
+    required:
+    - status
     type: object
 info:
   contact: {}
@@ -95,10 +131,18 @@ paths:
       responses:
         "200":
           description: OK
+          headers:
+            Cache-Control:
+              description: Запрет кеширования токена (no-store)
+              type: string
           schema:
             $ref: '#/definitions/handler.tokenResponse'
         "401":
           description: Неверные или отсутствующие учётные данные
+          headers:
+            WWW-Authenticate:
+              description: Схема Basic
+              type: string
           schema:
             $ref: '#/definitions/handler.errorResponse'
         "500":
@@ -123,6 +167,10 @@ paths:
             type: array
         "401":
           description: Требуется действительный токен
+          headers:
+            WWW-Authenticate:
+              description: Схема Bearer
+              type: string
           schema:
             $ref: '#/definitions/handler.errorResponse'
         "500":
@@ -163,6 +211,10 @@ paths:
             $ref: '#/definitions/handler.errorResponse'
         "401":
           description: Требуется действительный токен
+          headers:
+            WWW-Authenticate:
+              description: Схема Bearer
+              type: string
           schema:
             $ref: '#/definitions/handler.errorResponse'
         "403":
@@ -201,6 +253,10 @@ paths:
             $ref: '#/definitions/handler.errorResponse'
         "401":
           description: Требуется действительный токен
+          headers:
+            WWW-Authenticate:
+              description: Схема Bearer
+              type: string
           schema:
             $ref: '#/definitions/handler.errorResponse'
         "404":
@@ -242,6 +298,10 @@ paths:
             $ref: '#/definitions/handler.errorResponse'
         "401":
           description: Требуется действительный токен
+          headers:
+            WWW-Authenticate:
+              description: Схема Bearer
+              type: string
           schema:
             $ref: '#/definitions/handler.errorResponse'
         "404":
@@ -290,6 +350,10 @@ paths:
             $ref: '#/definitions/handler.errorResponse'
         "401":
           description: Требуется действительный токен
+          headers:
+            WWW-Authenticate:
+              description: Схема Bearer
+              type: string
           schema:
             $ref: '#/definitions/handler.errorResponse'
         "403":
@@ -329,6 +393,88 @@ paths:
       summary: Проверить доступность сервиса
       tags:
       - health
+  /swagger/:
+    get:
+      responses:
+        "301":
+          description: Перенаправление на /swagger/index.html
+          headers:
+            Location:
+              description: Адрес страницы Swagger UI
+              type: string
+      summary: Перейти к Swagger UI
+      tags:
+      - swagger
+  /swagger/{asset}:
+    get:
+      parameters:
+      - description: Имя файла Swagger UI
+        example: swagger-ui.css
+        in: path
+        name: asset
+        required: true
+        type: string
+      produces:
+      - text/html
+      - text/plain
+      - text/css
+      - application/javascript
+      - application/json
+      - image/png
+      - application/octet-stream
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: file
+        "206":
+          description: Часть файла по заголовку Range
+          schema:
+            type: file
+        "404":
+          description: Файл не найден
+          schema:
+            type: string
+        "416":
+          description: Диапазон за пределами файла
+          schema:
+            type: string
+        "500":
+          description: Не удалось прочитать файл
+          schema:
+            type: string
+      summary: Загрузить статический ресурс Swagger UI
+      tags:
+      - swagger
+  /swagger/doc.json:
+    get:
+      produces:
+      - application/json
+      - text/plain
+      responses:
+        "200":
+          description: Спецификация Swagger 2.0
+          schema:
+            type: object
+        "500":
+          description: Спецификация недоступна
+          schema:
+            type: string
+      summary: Получить спецификацию Swagger
+      tags:
+      - swagger
+  /swagger/index.html:
+    get:
+      produces:
+      - text/html
+      responses:
+        "200":
+          description: HTML-страница
+          schema:
+            type: string
+      summary: Открыть страницу Swagger UI
+      tags:
+      - swagger
 securityDefinitions:
   BasicAuth:
     type: basic

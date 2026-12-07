@@ -35,12 +35,24 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/handler.tokenResponse"
+                        },
+                        "headers": {
+                            "Cache-Control": {
+                                "type": "string",
+                                "description": "Запрет кеширования токена (no-store)"
+                            }
                         }
                     },
                     "401": {
                         "description": "Неверные или отсутствующие учётные данные",
                         "schema": {
                             "$ref": "#/definitions/handler.errorResponse"
+                        },
+                        "headers": {
+                            "WWW-Authenticate": {
+                                "type": "string",
+                                "description": "Схема Basic"
+                            }
                         }
                     },
                     "500": {
@@ -80,6 +92,12 @@ const docTemplate = `{
                         "description": "Требуется действительный токен",
                         "schema": {
                             "$ref": "#/definitions/handler.errorResponse"
+                        },
+                        "headers": {
+                            "WWW-Authenticate": {
+                                "type": "string",
+                                "description": "Схема Bearer"
+                            }
                         }
                     },
                     "500": {
@@ -141,6 +159,12 @@ const docTemplate = `{
                         "description": "Требуется действительный токен",
                         "schema": {
                             "$ref": "#/definitions/handler.errorResponse"
+                        },
+                        "headers": {
+                            "WWW-Authenticate": {
+                                "type": "string",
+                                "description": "Схема Bearer"
+                            }
                         }
                     },
                     "403": {
@@ -200,6 +224,12 @@ const docTemplate = `{
                         "description": "Требуется действительный токен",
                         "schema": {
                             "$ref": "#/definitions/handler.errorResponse"
+                        },
+                        "headers": {
+                            "WWW-Authenticate": {
+                                "type": "string",
+                                "description": "Схема Bearer"
+                            }
                         }
                     },
                     "404": {
@@ -263,6 +293,12 @@ const docTemplate = `{
                         "description": "Требуется действительный токен",
                         "schema": {
                             "$ref": "#/definitions/handler.errorResponse"
+                        },
+                        "headers": {
+                            "WWW-Authenticate": {
+                                "type": "string",
+                                "description": "Схема Bearer"
+                            }
                         }
                     },
                     "404": {
@@ -335,6 +371,12 @@ const docTemplate = `{
                         "description": "Требуется действительный токен",
                         "schema": {
                             "$ref": "#/definitions/handler.errorResponse"
+                        },
+                        "headers": {
+                            "WWW-Authenticate": {
+                                "type": "string",
+                                "description": "Схема Bearer"
+                            }
                         }
                     },
                     "403": {
@@ -388,11 +430,138 @@ const docTemplate = `{
                     }
                 }
             }
+        },
+        "/swagger/": {
+            "get": {
+                "tags": [
+                    "swagger"
+                ],
+                "summary": "Перейти к Swagger UI",
+                "responses": {
+                    "301": {
+                        "description": "Перенаправление на /swagger/index.html",
+                        "headers": {
+                            "Location": {
+                                "type": "string",
+                                "description": "Адрес страницы Swagger UI"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/swagger/doc.json": {
+            "get": {
+                "produces": [
+                    "application/json",
+                    "text/plain"
+                ],
+                "tags": [
+                    "swagger"
+                ],
+                "summary": "Получить спецификацию Swagger",
+                "responses": {
+                    "200": {
+                        "description": "Спецификация Swagger 2.0",
+                        "schema": {
+                            "type": "object"
+                        }
+                    },
+                    "500": {
+                        "description": "Спецификация недоступна",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
+        "/swagger/index.html": {
+            "get": {
+                "produces": [
+                    "text/html"
+                ],
+                "tags": [
+                    "swagger"
+                ],
+                "summary": "Открыть страницу Swagger UI",
+                "responses": {
+                    "200": {
+                        "description": "HTML-страница",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
+        "/swagger/{asset}": {
+            "get": {
+                "produces": [
+                    "text/html",
+                    "text/plain",
+                    "text/css",
+                    "application/javascript",
+                    "application/json",
+                    "image/png",
+                    "application/octet-stream"
+                ],
+                "tags": [
+                    "swagger"
+                ],
+                "summary": "Загрузить статический ресурс Swagger UI",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "example": "swagger-ui.css",
+                        "description": "Имя файла Swagger UI",
+                        "name": "asset",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "file"
+                        }
+                    },
+                    "206": {
+                        "description": "Часть файла по заголовку Range",
+                        "schema": {
+                            "type": "file"
+                        }
+                    },
+                    "404": {
+                        "description": "Файл не найден",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "416": {
+                        "description": "Диапазон за пределами файла",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "500": {
+                        "description": "Не удалось прочитать файл",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
         }
     },
     "definitions": {
         "handler.errorResponse": {
             "type": "object",
+            "required": [
+                "code",
+                "error"
+            ],
             "properties": {
                 "code": {
                     "type": "string"
@@ -416,6 +585,11 @@ const docTemplate = `{
         },
         "handler.tokenResponse": {
             "type": "object",
+            "required": [
+                "access_token",
+                "expires_in",
+                "token_type"
+            ],
             "properties": {
                 "access_token": {
                     "type": "string"
@@ -432,9 +606,13 @@ const docTemplate = `{
         },
         "order.CreateOrderInput": {
             "type": "object",
+            "required": [
+                "items"
+            ],
             "properties": {
                 "items": {
                     "type": "array",
+                    "minItems": 1,
                     "items": {
                         "$ref": "#/definitions/order.Item"
                     }
@@ -443,29 +621,49 @@ const docTemplate = `{
         },
         "order.Item": {
             "type": "object",
+            "required": [
+                "name",
+                "price",
+                "quantity"
+            ],
             "properties": {
                 "name": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 1
                 },
                 "price": {
-                    "type": "integer"
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 1
                 },
                 "quantity": {
-                    "type": "integer"
+                    "type": "integer",
+                    "minimum": 1
                 }
             }
         },
         "order.Order": {
             "type": "object",
+            "required": [
+                "created_at",
+                "id",
+                "items",
+                "status",
+                "total_price"
+            ],
             "properties": {
                 "created_at": {
-                    "type": "string"
+                    "type": "string",
+                    "format": "date-time"
                 },
                 "id": {
-                    "type": "integer"
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 1
                 },
                 "items": {
                     "type": "array",
+                    "minItems": 1,
                     "items": {
                         "$ref": "#/definitions/order.Item"
                     }
@@ -474,7 +672,9 @@ const docTemplate = `{
                     "$ref": "#/definitions/order.Status"
                 },
                 "total_price": {
-                    "type": "integer"
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 1
                 }
             }
         },
@@ -495,9 +695,14 @@ const docTemplate = `{
         },
         "order.StatusChange": {
             "type": "object",
+            "required": [
+                "changed_at",
+                "status"
+            ],
             "properties": {
                 "changed_at": {
-                    "type": "string"
+                    "type": "string",
+                    "format": "date-time"
                 },
                 "status": {
                     "$ref": "#/definitions/order.Status"
@@ -506,6 +711,9 @@ const docTemplate = `{
         },
         "order.UpdateStatusInput": {
             "type": "object",
+            "required": [
+                "status"
+            ],
             "properties": {
                 "status": {
                     "$ref": "#/definitions/order.Status"

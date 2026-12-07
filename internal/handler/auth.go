@@ -11,9 +11,9 @@ import (
 )
 
 type tokenResponse struct {
-	AccessToken string `json:"access_token"`
-	TokenType   string `json:"token_type" example:"Bearer"`
-	ExpiresIn   int64  `json:"expires_in" example:"900"`
+	AccessToken string `json:"access_token" binding:"required"`
+	TokenType   string `json:"token_type" binding:"required" example:"Bearer"`
+	ExpiresIn   int64  `json:"expires_in" binding:"required" example:"900"`
 }
 
 // @Summary Получить токен доступа
@@ -22,7 +22,9 @@ type tokenResponse struct {
 // @Produce json
 // @Security BasicAuth
 // @Success 200 {object} tokenResponse
+// @Header 200 {string} Cache-Control "Запрет кеширования токена (no-store)"
 // @Failure 401 {object} errorResponse "Неверные или отсутствующие учётные данные"
+// @Header 401 {string} WWW-Authenticate "Схема Basic"
 // @Failure 500 {object} errorResponse "Внутренняя ошибка"
 // @Router /api/v1/auth/token [post]
 func (h *Handler) issueToken(w http.ResponseWriter, r *http.Request) {
