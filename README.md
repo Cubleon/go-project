@@ -6,9 +6,7 @@ HTTP-шлюз на Go 1.22 проверяет JWT и передаёт запро
 Клиент → REST API → gRPC-сервис заказов → PostgreSQL
 ```
 
-## Сценарий защиты
-
-### 1. Запустить сервис и показать миграции
+## Запуск и миграции
 
 Выполните из корня проекта. Compose запустит PostgreSQL, применит миграции и дождётся готовности обоих Go-сервисов.
 
@@ -18,9 +16,9 @@ docker compose ps -a
 docker compose logs migrate
 ```
 
-При первом запуске на пустой базе в логах мигратора появится `1/u init`. Покажите схему с таблицами `orders`, `order_items` и `order_status_history`. Заказ, его позиции и первая запись истории сохраняются в одной транзакции. [SQL-миграция](migrations/000001_init.up.sql)
+При первом запуске на пустой базе в логах мигратора появится `1/u init`. Миграция создаёт таблицы `orders`, `order_items` и `order_status_history`. Заказ, его позиции и первая запись истории сохраняются в одной транзакции. [SQL-миграция](migrations/000001_init.up.sql)
 
-Для демонстрации доступны две учётные записи API.
+Для локального запуска предусмотрены две учётные записи API.
 
 | Роль | Логин | Пароль |
 |---|---|---|
@@ -29,7 +27,7 @@ docker compose logs migrate
 
 Настройки локального запуска можно переопределить в `.env`. [Пример конфигурации](.env.example) · [Swagger UI](http://127.0.0.1:8080/swagger/index.html)
 
-### 2. Проверить REST API через curl
+## Запросы к REST API через curl
 
 Проверьте `/health` и получите JWT для обеих ролей. В ответе `/health` ожидается `200 OK`.
 
@@ -56,7 +54,7 @@ curl -i -X POST "$API/api/v1/orders" \
   -d '{"items":[{"name":"Keyboard","quantity":2,"price":500000}]}'
 ```
 
-Подставьте `id` из ответа вместо `1`. Покажите список заказов и отдельный заказ с токеном `reader`.
+Подставьте `id` из ответа вместо `1`. Запросите список заказов и отдельный заказ с токеном `reader`.
 
 ```bash
 ORDER_ID=1
@@ -74,7 +72,7 @@ curl -i -X PATCH "$API/api/v1/orders/$ORDER_ID/status" \
 curl -i -H "Authorization: Bearer $READER_TOKEN" "$API/api/v1/orders/$ORDER_ID/history"
 ```
 
-Покажите проверку доступа. Запрос списка без токена вернёт `401`, а попытка изменить статус с токеном `reader` вернёт `403`.
+Проверьте права доступа. Запрос списка без токена вернёт `401`, а попытка изменить статус с токеном `reader` вернёт `403`.
 
 ```bash
 curl -i "$API/api/v1/orders"
@@ -84,9 +82,9 @@ curl -i -X PATCH "$API/api/v1/orders/$ORDER_ID/status" \
   -d '{"status":"completed"}'
 ```
 
-### 3. Продемонстрировать тесты
+## Тесты и проверки
 
-Покажите покрытие бизнес-логики, сценарии HTTP API и результат общих проверок.
+Запустите тесты бизнес-логики и HTTP API. Затем проверьте проект на гонки данных, выполните статический анализ и сборку.
 
 ```bash
 go test ./internal/service -cover
@@ -113,9 +111,9 @@ docker stop orders-test-db
 
 Если Go 1.22 на macOS выдаёт `missing LC_UUID`, задайте `CGO_ENABLED=1` и `GOFLAGS=-ldflags=-linkmode=external` для локального запуска тестов.
 
-### 4. Показать graceful shutdown
+## Корректная остановка и перезапуск
 
-`docker compose stop` отправляет сервисам `SIGTERM`. Шлюз и gRPC-сервис дают активным запросам до десяти секунд на завершение. Покажите в логах `HTTP server shut down` и `order gRPC server shut down`, а в списке контейнеров — `Exited (0)`.
+`docker compose stop` отправляет сервисам `SIGTERM`. Шлюз и gRPC-сервис дают активным запросам до десяти секунд на завершение. При штатной остановке в логах появятся сообщения `HTTP server shut down` и `order gRPC server shut down`, а контейнеры получат статус `Exited (0)`.
 
 ```bash
 docker compose stop
