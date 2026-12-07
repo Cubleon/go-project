@@ -145,10 +145,6 @@ paths:
               type: string
           schema:
             $ref: '#/definitions/handler.errorResponse'
-        "500":
-          description: Внутренняя ошибка
-          schema:
-            $ref: '#/definitions/handler.errorResponse'
       security:
       - BasicAuth: []
       summary: Получить токен доступа
@@ -386,95 +382,9 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/handler.healthResponse'
-        "500":
-          description: Внутренняя ошибка
-          schema:
-            $ref: '#/definitions/handler.errorResponse'
       summary: Проверить доступность сервиса
       tags:
       - health
-  /swagger/:
-    get:
-      responses:
-        "301":
-          description: Перенаправление на /swagger/index.html
-          headers:
-            Location:
-              description: Адрес страницы Swagger UI
-              type: string
-      summary: Перейти к Swagger UI
-      tags:
-      - swagger
-  /swagger/{asset}:
-    get:
-      parameters:
-      - description: Имя файла Swagger UI
-        example: swagger-ui.css
-        in: path
-        name: asset
-        required: true
-        type: string
-      produces:
-      - text/html
-      - text/plain
-      - text/css
-      - application/javascript
-      - application/json
-      - image/png
-      - application/octet-stream
-      responses:
-        "200":
-          description: OK
-          schema:
-            type: file
-        "206":
-          description: Часть файла по заголовку Range
-          schema:
-            type: file
-        "404":
-          description: Файл не найден
-          schema:
-            type: string
-        "416":
-          description: Диапазон за пределами файла
-          schema:
-            type: string
-        "500":
-          description: Не удалось прочитать файл
-          schema:
-            type: string
-      summary: Загрузить статический ресурс Swagger UI
-      tags:
-      - swagger
-  /swagger/doc.json:
-    get:
-      produces:
-      - application/json
-      - text/plain
-      responses:
-        "200":
-          description: Спецификация Swagger 2.0
-          schema:
-            type: object
-        "500":
-          description: Спецификация недоступна
-          schema:
-            type: string
-      summary: Получить спецификацию Swagger
-      tags:
-      - swagger
-  /swagger/index.html:
-    get:
-      produces:
-      - text/html
-      responses:
-        "200":
-          description: HTML-страница
-          schema:
-            type: string
-      summary: Открыть страницу Swagger UI
-      tags:
-      - swagger
 securityDefinitions:
   BasicAuth:
     type: basic

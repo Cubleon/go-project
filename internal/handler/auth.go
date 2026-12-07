@@ -25,7 +25,6 @@ type tokenResponse struct {
 // @Header 200 {string} Cache-Control "Запрет кеширования токена (no-store)"
 // @Failure 401 {object} errorResponse "Неверные или отсутствующие учётные данные"
 // @Header 401 {string} WWW-Authenticate "Схема Basic"
-// @Failure 500 {object} errorResponse "Внутренняя ошибка"
 // @Router /api/v1/auth/token [post]
 func (h *Handler) issueToken(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
