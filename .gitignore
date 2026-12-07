@@ -1,4 +1,8 @@
 /api
+/orders
 /coverage.out
+.env
+.env.*
+!.env.example
 *.test
 .DS_Store

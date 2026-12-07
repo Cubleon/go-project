@@ -1,65 +1,133 @@
 # Сервис заказов
 
-Сервис предоставляет REST API для создания и просмотра заказов, изменения их статусов и получения истории изменений. Заказы хранятся в памяти приложения.
+REST API на Go 1.22 создаёт и читает заказы, меняет их статусы и возвращает историю. HTTP-шлюз `cmd/api` проверяет JWT и вызывает `cmd/orders` по gRPC. Сервис `cmd/orders` выполняет бизнес-операции и хранит данные в PostgreSQL 17.
 
-## Структура проекта
-
-- `cmd/api/` — запуск HTTP-сервера.
-- `internal/handler/` — маршруты API, обработка запросов и middleware.
-- `internal/order/` — модели заказов, ошибки и интерфейс репозитория.
-- `internal/repository/memory/` — хранение заказов в памяти.
-- `internal/service/` — бизнес-логика заказов и модульные тесты.
-- `docs/` — сгенерированная документация Swagger.
-
-## Запуск
-
-Требуются Go 1.22 или новее и Git.
-
-Из корня проекта подготовьте зависимости и запустите сервер.
-
-```bash
-go mod tidy
-go run ./cmd/api
+```text
+Клиент → REST / cmd/api → gRPC / cmd/orders → PostgreSQL
 ```
 
-По умолчанию сервер слушает порт `8080`. Адрес можно задать переменной `HTTP_ADDR`.
+## Запуск через Docker Compose
 
-Проверьте доступность запущенного сервиса в другом терминале.
-
-```bash
-curl http://localhost:8080/health
-```
-
-Сервер должен вернуть `200 OK` с телом `{"status":"ok"}`.
-
-## Работа с API
-
-Для запросов к конкретному заказу подставьте `id` из ответа на создание. У первого заказа после запуска `id` равен `1`.
-
-| Метод | Маршрут | Назначение | Команда для проверки |
-| --- | --- | --- | --- |
-| `GET` | `/health` | Проверяет доступность сервиса и возвращает `200 OK` | `curl -i http://localhost:8080/health` |
-| `POST` | `/api/v1/orders` | Создаёт заказ в статусе `new` и возвращает `201 Created` | `curl -i http://localhost:8080/api/v1/orders -H 'Content-Type: application/json' -d '{"items":[{"name":"Keyboard","quantity":1,"price":500000}]}'` |
-| `GET` | `/api/v1/orders` | Возвращает список заказов в порядке создания | `curl -i http://localhost:8080/api/v1/orders` |
-| `GET` | `/api/v1/orders/{id}` | Возвращает заказ по ID | `curl -i http://localhost:8080/api/v1/orders/1` |
-| `PATCH` | `/api/v1/orders/{id}/status` | Меняет статус заказа с `new` на `processing` в этом примере | `curl -i -X PATCH http://localhost:8080/api/v1/orders/1/status -H 'Content-Type: application/json' -d '{"status":"processing"}'` |
-| `GET` | `/api/v1/orders/{id}/history` | Возвращает историю статусов в хронологическом порядке | `curl -i http://localhost:8080/api/v1/orders/1/history` |
-
-## Swagger
-
-После запуска сервиса документация API доступна в [Swagger UI](http://localhost:8080/swagger/index.html).
-
-Для обновления документации Swagger используйте следующую команду.
+Понадобятся Docker с Compose и `openssl` для генерации локальных паролей. Выполните из корня репозитория. `set -C` защищает существующий `.env` от перезаписи.
 
 ```bash
-swag init -g cmd/api/main.go -o docs
+(
+  umask 077
+  set -C
+  sed \
+    -e "s/^POSTGRES_PASSWORD=$/POSTGRES_PASSWORD=$(openssl rand -hex 24)/" \
+    -e "s/^JWT_SECRET=$/JWT_SECRET=$(openssl rand -hex 32)/" \
+    -e "s/^ADMIN_PASSWORD=$/ADMIN_PASSWORD=$(openssl rand -hex 24)/" \
+    -e "s/^READER_PASSWORD=$/READER_PASSWORD=$(openssl rand -hex 24)/" \
+    .env.example > .env
+)
+docker compose up --build --wait
+curl -fsS http://127.0.0.1:8080/health
 ```
 
-## Проверка
+Compose сначала дожидается PostgreSQL, затем выполняет одноразовый контейнер `migrate`. После успешной миграции запускается gRPC-сервис, а после его проверки готовности — HTTP API. На хост опубликован только HTTP-порт на `127.0.0.1`. Переопределить его можно через `HTTP_PORT` в `.env`.
+
+Откройте [Swagger UI](http://127.0.0.1:8080/swagger/index.html). Команды ниже показывают состояние, результат миграции и остановку сервисов с сохранением данных в томе PostgreSQL.
+
+```bash
+docker compose ps -a
+docker compose logs migrate
+docker compose stop
+docker compose logs api orders
+```
+
+## Доступ и маршруты
+
+Получите токен через `POST /api/v1/auth/token` с HTTP Basic. JWT подписан HS256 и действует 15 минут. Роль `reader` читает заказы и историю, `admin` также создаёт заказы и меняет их статусы. В Swagger UI укажите учётные данные в `BasicAuth`, вызовите маршрут выдачи токена, затем вставьте `Bearer <токен>` в `BearerAuth`.
+
+| Метод | Маршрут | Доступ | Успешный код |
+|---|---|---|---|
+| GET | `/health` | Публичный | 200 |
+| POST | `/api/v1/auth/token` | HTTP Basic | 200 |
+| POST | `/api/v1/orders` | `admin` | 201 |
+| GET | `/api/v1/orders` | `admin`, `reader` | 200 |
+| GET | `/api/v1/orders/{id}` | `admin`, `reader` | 200 |
+| PATCH | `/api/v1/orders/{id}/status` | `admin` | 200 |
+| GET | `/api/v1/orders/{id}/history` | `admin`, `reader` | 200 |
+
+Для примера в терминале понадобится `jq`.
+
+```bash
+set -a
+. ./.env
+set +a
+BASE_URL="http://127.0.0.1:${HTTP_PORT:-8080}"
+ADMIN_TOKEN=$(curl -fsS -X POST -u "$ADMIN_USERNAME:$ADMIN_PASSWORD" \
+  "$BASE_URL/api/v1/auth/token" | jq -er .access_token)
+READER_TOKEN=$(curl -fsS -X POST -u "$READER_USERNAME:$READER_PASSWORD" \
+  "$BASE_URL/api/v1/auth/token" | jq -er .access_token)
+
+ORDER_ID=$(curl -fsS -X POST "$BASE_URL/api/v1/orders" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"items":[{"name":"Keyboard","quantity":2,"price":500000}]}' | jq -er .id)
+curl -fsS "$BASE_URL/api/v1/orders" -H "Authorization: Bearer $READER_TOKEN"
+curl -fsS "$BASE_URL/api/v1/orders/$ORDER_ID" -H "Authorization: Bearer $READER_TOKEN"
+curl -fsS -X PATCH "$BASE_URL/api/v1/orders/$ORDER_ID/status" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"status":"processing"}'
+curl -fsS "$BASE_URL/api/v1/orders/$ORDER_ID/history" -H "Authorization: Bearer $READER_TOKEN"
+```
+
+Цена передаётся целым числом в копейках. Заказ начинается со статуса `new`. Допустимы переходы `new → processing`, `new → cancelled`, `processing → completed` и `processing → cancelled`. Ошибки имеют поля `error` и `code`. Неверные данные дают `400`, отсутствующий или недействительный токен — `401`, недостаточные права — `403`, отсутствующий заказ — `404`, недопустимый переход — `409`.
+
+## PostgreSQL и запуск без Compose
+
+Миграции хранятся в `migrations/` парами `up/down`. Первая создаёт `orders`, `order_items` и `order_status_history` с ключами, ограничениями и индексом истории. Создание заказа с позициями и записью `new` выполняется в одной транзакции. При смене статуса PostgreSQL блокирует строку заказа, затем сервис проверяет переход по актуальному состоянию. Новый статус и запись истории фиксируются вместе.
+
+Для локального запуска установите Go 1.22, PostgreSQL 17 и CLI `migrate` версии `4.20.1` с драйвером PostgreSQL. Для Go 1.22 используйте готовый бинарник CLI. [Релиз golang-migrate](https://github.com/golang-migrate/migrate/releases/tag/v4.20.1)
+
+В первом терминале укажите адрес своей БД и запустите сервис заказов.
+
+```bash
+export DATABASE_URL='postgres://orders@127.0.0.1:5432/orders?sslmode=disable'
+# При необходимости задайте PGPASSWORD или используйте .pgpass.
+make migrate-up
+make run-orders
+```
+
+Повторный `make migrate-up` пропускает применённые миграции. `make migrate-down` откатывает одну версию. Откат первой миграции удаляет таблицы с заказами, поэтому проверяйте его на отдельной БД.
+
+Во втором терминале загрузите конфигурацию JWT из `.env`, подготовленного выше, и запустите шлюз.
+
+```bash
+set -a
+. ./.env
+set +a
+make run
+```
+
+`GRPC_ADDR` задаёт адрес прослушивания `cmd/orders`, `ORDERS_GRPC_TARGET` — адрес подключения шлюза. По умолчанию оба используют `127.0.0.1:50051`. `HTTP_ADDR` задаёт адрес и порт HTTP-сервера, по умолчанию `:8080`. При `SIGINT` или `SIGTERM` процессы прекращают принимать новые запросы и дают активным до десяти секунд на завершение. Сервис заказов затем закрывает пул PostgreSQL.
+
+## Проверки и генерация
 
 ```bash
 go test ./...
-go test ./internal/service/... -cover
+go test -race ./...
+go test ./internal/service -cover
 go vet ./...
 go build ./...
+```
+
+API-тесты проходят через настоящий gRPC-канал с хранилищем в памяти. Для интеграционных тестов укажите URL отдельной PostgreSQL, в которой пользователь может создавать схемы, и добавьте `migrate` в `PATH`.
+
+```bash
+export TEST_DATABASE_URL='postgres://orders@127.0.0.1:5432/orders_test?sslmode=disable'
+make test-integration
+```
+
+Интеграционные тесты проверяют `up/down`, сохранение заказа с позициями и историей, откат при ошибке и блокировки при конкурирующих сменах статуса. Если системный загрузчик macOS выдаёт `missing LC_UUID` для бинарника Go 1.22, для локальных команд используйте `CGO_ENABLED=1` и `GOFLAGS=-ldflags=-linkmode=external` с установленными инструментами Xcode.
+
+Сгенерированные файлы входят в репозиторий. Для обновления контракта установите `protoc` 29.3 и Go-плагины, для Swagger — `swag`. Бинарники генераторов должны быть в `PATH`.
+
+```bash
+go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.4
+go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1
+go install github.com/swaggo/swag/cmd/swag@v1.16.6
+make proto
+make swagger
 ```

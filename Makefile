@@ -1,4 +1,4 @@
-.PHONY: run run-orders build test test-integration cover fmt vet swagger proto check migrate-up migrate-down
+.PHONY: run run-orders build test test-race test-integration cover fmt vet swagger proto check migrate-up migrate-down
 
 run:
 	go run ./cmd/api
@@ -11,6 +11,9 @@ build:
 
 test:
 	go test ./...
+
+test-race:
+	go test -race ./...
 
 test-integration:
 	test -n "$$TEST_DATABASE_URL"
@@ -41,4 +44,4 @@ proto:
 	protoc -I proto --go_out=. --go_opt=module=example.com/order-service \
 		--go-grpc_out=. --go-grpc_opt=module=example.com/order-service proto/order/v1/orders.proto
 
-check: fmt vet test build
+check: fmt vet test test-race build
