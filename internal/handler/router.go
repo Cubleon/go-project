@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	_ "example.com/order-service/docs"
+	"example.com/order-service/internal/auth"
 	"example.com/order-service/internal/order"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -28,10 +29,11 @@ type OrderService interface {
 type Handler struct {
 	service OrderService
 	logger  *slog.Logger
+	tokens  *auth.Tokens
 }
 
-func NewRouter(service OrderService, logger *slog.Logger) http.Handler {
-	h := &Handler{service: service, logger: logger}
+func NewRouter(service OrderService, logger *slog.Logger, tokens *auth.Tokens) http.Handler {
+	h := &Handler{service: service, logger: logger, tokens: tokens}
 	router := chi.NewRouter()
 	router.Use(middleware.RequestID)
 	router.Use(requestLoggingMiddleware(logger))
@@ -49,11 +51,14 @@ func NewRouter(service OrderService, logger *slog.Logger) http.Handler {
 		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
 	})
 	router.Get("/health", h.health)
-	router.Post(ordersPath, h.createOrder)
-	router.Get(ordersPath, h.listOrders)
-	router.Get(ordersPath+"/{id}", h.getOrder)
-	router.Patch(ordersPath+"/{id}/status", h.updateStatus)
-	router.Get(ordersPath+"/{id}/history", h.orderHistory)
+	router.Post("/api/v1/auth/token", h.issueToken)
+	reader := router.With(h.authenticate(auth.RoleReader))
+	admin := router.With(h.authenticate(auth.RoleAdmin))
+	admin.Post(ordersPath, h.createOrder)
+	reader.Get(ordersPath, h.listOrders)
+	reader.Get(ordersPath+"/{id}", h.getOrder)
+	admin.Patch(ordersPath+"/{id}/status", h.updateStatus)
+	reader.Get(ordersPath+"/{id}/history", h.orderHistory)
 	router.Get("/swagger/*", httpSwagger.Handler(httpSwagger.URL("/swagger/doc.json")))
 
 	return router
@@ -76,12 +81,15 @@ func (h *Handler) health(w http.ResponseWriter, _ *http.Request) {
 // @Summary Создать заказ
 // @Description Рассчитывает общую стоимость и присваивает заказу статус new.
 // @Tags orders
+// @Security BearerAuth
 // @Accept json
 // @Produce json
 // @Param body body order.CreateOrderInput true "Непустой список items. Для каждой позиции укажите непустое название (name), положительное количество (quantity) и положительную цену (price)."
 // @Success 201 {object} order.Order
 // @Header 201 {string} Location "Путь к созданному заказу"
 // @Failure 400 {object} errorResponse "Некорректный JSON или невалидные позиции"
+// @Failure 401 {object} errorResponse "Требуется действительный токен"
+// @Failure 403 {object} errorResponse "Требуется роль admin"
 // @Failure 500 {object} errorResponse "Внутренняя ошибка"
 // @Router /api/v1/orders [post]
 func (h *Handler) createOrder(w http.ResponseWriter, r *http.Request) {
@@ -100,8 +108,10 @@ func (h *Handler) createOrder(w http.ResponseWriter, r *http.Request) {
 
 // @Summary Получить список заказов в порядке создания
 // @Tags orders
+// @Security BearerAuth
 // @Produce json
 // @Success 200 {array} order.Order
+// @Failure 401 {object} errorResponse "Требуется действительный токен"
 // @Failure 500 {object} errorResponse "Внутренняя ошибка"
 // @Router /api/v1/orders [get]
 func (h *Handler) listOrders(w http.ResponseWriter, r *http.Request) {
@@ -115,10 +125,12 @@ func (h *Handler) listOrders(w http.ResponseWriter, r *http.Request) {
 
 // @Summary Получить заказ по идентификатору
 // @Tags orders
+// @Security BearerAuth
 // @Produce json
 // @Param id path int64 true "Идентификатор заказа" minimum(1)
 // @Success 200 {object} order.Order
 // @Failure 400 {object} errorResponse "Некорректный идентификатор"
+// @Failure 401 {object} errorResponse "Требуется действительный токен"
 // @Failure 404 {object} errorResponse "Заказ не найден"
 // @Failure 500 {object} errorResponse "Внутренняя ошибка"
 // @Router /api/v1/orders/{id} [get]
@@ -138,12 +150,15 @@ func (h *Handler) getOrder(w http.ResponseWriter, r *http.Request) {
 // @Summary Изменить статус заказа
 // @Description Из new можно перейти в processing или cancelled, из processing — в completed или cancelled.
 // @Tags orders
+// @Security BearerAuth
 // @Accept json
 // @Produce json
 // @Param id path int64 true "Идентификатор заказа" minimum(1)
 // @Param body body order.UpdateStatusInput true "Новый статус заказа в обязательном поле status"
 // @Success 200 {object} order.Order
 // @Failure 400 {object} errorResponse "Некорректный идентификатор, JSON или статус"
+// @Failure 401 {object} errorResponse "Требуется действительный токен"
+// @Failure 403 {object} errorResponse "Требуется роль admin"
 // @Failure 404 {object} errorResponse "Заказ не найден"
 // @Failure 409 {object} errorResponse "Переход в указанный статус недопустим"
 // @Failure 500 {object} errorResponse "Внутренняя ошибка"
@@ -168,10 +183,12 @@ func (h *Handler) updateStatus(w http.ResponseWriter, r *http.Request) {
 // @Summary Получить историю статусов в хронологическом порядке
 // @Description Первая запись создаётся вместе с заказом и содержит статус new.
 // @Tags orders
+// @Security BearerAuth
 // @Produce json
 // @Param id path int64 true "Идентификатор заказа" minimum(1)
 // @Success 200 {array} order.StatusChange
 // @Failure 400 {object} errorResponse "Некорректный идентификатор"
+// @Failure 401 {object} errorResponse "Требуется действительный токен"
 // @Failure 404 {object} errorResponse "Заказ не найден"
 // @Failure 500 {object} errorResponse "Внутренняя ошибка"
 // @Router /api/v1/orders/{id}/history [get]

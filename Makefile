@@ -35,7 +35,7 @@ vet:
 	go vet ./...
 
 swagger:
-	swag init -g cmd/api/main.go -o docs
+	swag init -g main.go -d cmd/api,internal/handler,internal/order -o docs
 
 proto:
 	protoc -I proto --go_out=. --go_opt=module=example.com/order-service \

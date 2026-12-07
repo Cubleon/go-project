@@ -2,6 +2,7 @@ package handler_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"example.com/order-service/internal/auth"
 	"example.com/order-service/internal/handler"
 	"example.com/order-service/internal/order"
 	"example.com/order-service/internal/repository/memory"
@@ -23,6 +25,8 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
 )
+
+const tokenPath = "/api/v1/auth/token"
 
 func testRouter(t *testing.T) http.Handler {
 	t.Helper()
@@ -42,10 +46,14 @@ func testRouter(t *testing.T) http.Handler {
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) }))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, connection.Close()) })
-	return handler.NewRouter(orderrpc.NewClient(connection), logger)
+	tokens, err := auth.NewTokens(strings.Repeat("a", 32),
+		auth.Credentials{Username: "admin", Password: "admin-test-password"},
+		auth.Credentials{Username: "reader", Password: "reader-test-password"})
+	require.NoError(t, err)
+	return handler.NewRouter(orderrpc.NewClient(connection), logger, tokens)
 }
 
-func sendRequest(t *testing.T, router http.Handler, method, path, body string) *httptest.ResponseRecorder {
+func sendRequest(t *testing.T, router http.Handler, method, path, body, authorization string) *httptest.ResponseRecorder {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -53,23 +61,45 @@ func sendRequest(t *testing.T, router http.Handler, method, path, body string) *
 	if body != "" {
 		request.Header.Set("Content-Type", "application/json")
 	}
+	if authorization != "" {
+		request.Header.Set("Authorization", authorization)
+	}
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
 	require.NotEmpty(t, response.Header().Get("X-Request-Id"))
 	return response
 }
 
+func login(t *testing.T, router http.Handler, user string) string {
+	t.Helper()
+	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+user+"-test-password"))
+	response := sendRequest(t, router, http.MethodPost, tokenPath, "", basic)
+	require.Equal(t, http.StatusOK, response.Code)
+	require.Equal(t, "no-store", response.Header().Get("Cache-Control"))
+	var token struct {
+		AccessToken string `json:"access_token"`
+		TokenType   string `json:"token_type"`
+		ExpiresIn   int    `json:"expires_in"`
+	}
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &token))
+	require.NotEmpty(t, token.AccessToken)
+	require.Equal(t, "Bearer", token.TokenType)
+	require.Equal(t, 900, token.ExpiresIn)
+	return token.TokenType + " " + token.AccessToken
+}
+
 func TestOrderAPI(t *testing.T) {
 	const orders = "/api/v1/orders"
 	router := testRouter(t)
-	response := sendRequest(t, router, http.MethodGet, "/health", "")
+	admin, reader := login(t, router, "admin"), login(t, router, "reader")
+	response := sendRequest(t, router, http.MethodGet, "/health", "", "")
 	require.Equal(t, http.StatusOK, response.Code)
 	require.JSONEq(t, `{"status":"ok"}`, response.Body.String())
-	response = sendRequest(t, router, http.MethodGet, orders, "")
+	response = sendRequest(t, router, http.MethodGet, orders, "", reader)
 	require.Equal(t, http.StatusOK, response.Code)
 	require.JSONEq(t, `[]`, response.Body.String())
 
-	response = sendRequest(t, router, http.MethodPost, orders, `{"items":[{"name":"Mouse","quantity":2,"price":300}]}`)
+	response = sendRequest(t, router, http.MethodPost, orders, `{"items":[{"name":"Mouse","quantity":2,"price":300}]}`, admin)
 	require.Equal(t, http.StatusCreated, response.Code)
 	require.Equal(t, "application/json", response.Header().Get("Content-Type"))
 	location := response.Header().Get("Location")
@@ -83,20 +113,20 @@ func TestOrderAPI(t *testing.T) {
 	require.Equal(t, []order.Item{{Name: "Mouse", Quantity: 2, Price: 300}}, created.Items)
 	require.False(t, created.CreatedAt.IsZero())
 
-	response = sendRequest(t, router, http.MethodGet, location, "")
+	response = sendRequest(t, router, http.MethodGet, location, "", reader)
 	require.Equal(t, http.StatusOK, response.Code)
 	require.JSONEq(t, createdJSON, response.Body.String())
-	response = sendRequest(t, router, http.MethodGet, orders, "")
+	response = sendRequest(t, router, http.MethodGet, orders, "", reader)
 	require.Equal(t, http.StatusOK, response.Code)
 	require.JSONEq(t, "["+createdJSON+"]", response.Body.String())
 
-	response = sendRequest(t, router, http.MethodPatch, location+"/status", `{"status":"processing"}`)
+	response = sendRequest(t, router, http.MethodPatch, location+"/status", `{"status":"processing"}`, admin)
 	require.Equal(t, http.StatusOK, response.Code)
 	var updated order.Order
 	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &updated))
 	created.Status = order.StatusProcessing
 	require.Equal(t, created, updated)
-	response = sendRequest(t, router, http.MethodGet, location+"/history", "")
+	response = sendRequest(t, router, http.MethodGet, location+"/history", "", reader)
 	require.Equal(t, http.StatusOK, response.Code)
 	var history []order.StatusChange
 	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &history))
@@ -109,7 +139,8 @@ func TestOrderAPI(t *testing.T) {
 func TestOrderAPIErrors(t *testing.T) {
 	const orders = "/api/v1/orders"
 	router := testRouter(t)
-	response := sendRequest(t, router, http.MethodPost, orders, `{"items":[{"name":"Mouse","quantity":1,"price":300}]}`)
+	admin := login(t, router, "admin")
+	response := sendRequest(t, router, http.MethodPost, orders, `{"items":[{"name":"Mouse","quantity":1,"price":300}]}`, admin)
 	require.Equal(t, http.StatusCreated, response.Code)
 	location := response.Header().Get("Location")
 	cases := []struct {
@@ -127,11 +158,42 @@ func TestOrderAPIErrors(t *testing.T) {
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
-			response := sendRequest(t, router, test.method, test.path, test.body)
+			response := sendRequest(t, router, test.method, test.path, test.body, admin)
 			require.Equal(t, test.status, response.Code)
 			want, err := json.Marshal(map[string]string{"code": test.code, "error": test.message})
 			require.NoError(t, err)
 			require.JSONEq(t, string(want), response.Body.String())
+		})
+	}
+}
+
+func TestAuthorization(t *testing.T) {
+	const orders = "/api/v1/orders"
+	router := testRouter(t)
+	reader := login(t, router, "reader")
+	badLogin := "Basic " + base64.StdEncoding.EncodeToString([]byte("admin:wrong-password"))
+	cases := []struct {
+		name, method, path, authorization, code, challenge string
+		status                                             int
+	}{
+		{"missing credentials", http.MethodPost, tokenPath, "", "INVALID_CREDENTIALS", "Basic", http.StatusUnauthorized},
+		{"wrong credentials", http.MethodPost, tokenPath, badLogin, "INVALID_CREDENTIALS", "Basic", http.StatusUnauthorized},
+		{"missing token", http.MethodGet, orders, "", "UNAUTHORIZED", "Bearer", http.StatusUnauthorized},
+		{"invalid token", http.MethodGet, orders, "Bearer invalid", "UNAUTHORIZED", "Bearer", http.StatusUnauthorized},
+		{"reader cannot create", http.MethodPost, orders, reader, "FORBIDDEN", "", http.StatusForbidden},
+		{"reader cannot change status", http.MethodPatch, orders + "/1/status", reader, "FORBIDDEN", "", http.StatusForbidden},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			response := sendRequest(t, router, test.method, test.path, "", test.authorization)
+			require.Equal(t, test.status, response.Code)
+			require.Contains(t, response.Body.String(), `"code":"`+test.code+`"`)
+			challenge := response.Header().Get("WWW-Authenticate")
+			if test.challenge == "" {
+				require.Empty(t, challenge)
+			} else {
+				require.True(t, strings.HasPrefix(challenge, test.challenge+" "))
+			}
 		})
 	}
 }

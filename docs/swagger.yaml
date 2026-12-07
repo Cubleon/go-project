@@ -15,6 +15,17 @@ definitions:
     required:
     - status
     type: object
+  handler.tokenResponse:
+    properties:
+      access_token:
+        type: string
+      expires_in:
+        example: 900
+        type: integer
+      token_type:
+        example: Bearer
+        type: string
+    type: object
   order.CreateOrderInput:
     properties:
       items:
@@ -76,6 +87,29 @@ info:
   title: API заказов
   version: "1.0"
 paths:
+  /api/v1/auth/token:
+    post:
+      description: Передайте имя и пароль через HTTP Basic. Токен действует 15 минут.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.tokenResponse'
+        "401":
+          description: Неверные или отсутствующие учётные данные
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "500":
+          description: Внутренняя ошибка
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+      security:
+      - BasicAuth: []
+      summary: Получить токен доступа
+      tags:
+      - auth
   /api/v1/orders:
     get:
       produces:
@@ -87,10 +121,16 @@ paths:
             items:
               $ref: '#/definitions/order.Order'
             type: array
+        "401":
+          description: Требуется действительный токен
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
         "500":
           description: Внутренняя ошибка
           schema:
             $ref: '#/definitions/handler.errorResponse'
+      security:
+      - BearerAuth: []
       summary: Получить список заказов в порядке создания
       tags:
       - orders
@@ -121,10 +161,20 @@ paths:
           description: Некорректный JSON или невалидные позиции
           schema:
             $ref: '#/definitions/handler.errorResponse'
+        "401":
+          description: Требуется действительный токен
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "403":
+          description: Требуется роль admin
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
         "500":
           description: Внутренняя ошибка
           schema:
             $ref: '#/definitions/handler.errorResponse'
+      security:
+      - BearerAuth: []
       summary: Создать заказ
       tags:
       - orders
@@ -149,6 +199,10 @@ paths:
           description: Некорректный идентификатор
           schema:
             $ref: '#/definitions/handler.errorResponse'
+        "401":
+          description: Требуется действительный токен
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Заказ не найден
           schema:
@@ -157,6 +211,8 @@ paths:
           description: Внутренняя ошибка
           schema:
             $ref: '#/definitions/handler.errorResponse'
+      security:
+      - BearerAuth: []
       summary: Получить заказ по идентификатору
       tags:
       - orders
@@ -184,6 +240,10 @@ paths:
           description: Некорректный идентификатор
           schema:
             $ref: '#/definitions/handler.errorResponse'
+        "401":
+          description: Требуется действительный токен
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Заказ не найден
           schema:
@@ -192,6 +252,8 @@ paths:
           description: Внутренняя ошибка
           schema:
             $ref: '#/definitions/handler.errorResponse'
+      security:
+      - BearerAuth: []
       summary: Получить историю статусов в хронологическом порядке
       tags:
       - orders
@@ -226,6 +288,14 @@ paths:
           description: Некорректный идентификатор, JSON или статус
           schema:
             $ref: '#/definitions/handler.errorResponse'
+        "401":
+          description: Требуется действительный токен
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "403":
+          description: Требуется роль admin
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
         "404":
           description: Заказ не найден
           schema:
@@ -238,6 +308,8 @@ paths:
           description: Внутренняя ошибка
           schema:
             $ref: '#/definitions/handler.errorResponse'
+      security:
+      - BearerAuth: []
       summary: Изменить статус заказа
       tags:
       - orders
@@ -257,4 +329,12 @@ paths:
       summary: Проверить доступность сервиса
       tags:
       - health
+securityDefinitions:
+  BasicAuth:
+    type: basic
+  BearerAuth:
+    description: Введите Bearer и токен через пробел.
+    in: header
+    name: Authorization
+    type: apiKey
 swagger: "2.0"

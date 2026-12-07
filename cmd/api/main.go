@@ -11,16 +11,22 @@ import (
 	"syscall"
 	"time"
 
+	"example.com/order-service/internal/auth"
 	"example.com/order-service/internal/handler"
 	orderrpc "example.com/order-service/internal/rpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 )
 
-// @title API заказов
-// @version 1.0
-// @description Создание и получение заказов, изменение статусов и просмотр их истории.
-// @BasePath /
+// @title           API заказов
+// @version         1.0
+// @description     Создание и получение заказов, изменение статусов и просмотр их истории.
+// @BasePath        /
+// @securityDefinitions.basic BasicAuth
+// @securityDefinitions.apikey BearerAuth
+// @in header
+// @name Authorization
+// @description Введите Bearer и токен через пробел.
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	if err := run(logger); err != nil {
@@ -32,6 +38,12 @@ func main() {
 func run(logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	tokens, err := auth.NewTokens(os.Getenv("JWT_SECRET"),
+		auth.Credentials{Username: os.Getenv("ADMIN_USERNAME"), Password: os.Getenv("ADMIN_PASSWORD")},
+		auth.Credentials{Username: os.Getenv("READER_USERNAME"), Password: os.Getenv("READER_PASSWORD")})
+	if err != nil {
+		return err
+	}
 	connection, err := grpc.NewClient(envOrDefault("ORDERS_GRPC_TARGET", "127.0.0.1:50051"),
 		grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithNoProxy(), grpc.WithUnaryInterceptor(rpcTimeout))
 	if err != nil {
@@ -41,7 +53,7 @@ func run(logger *slog.Logger) error {
 
 	server := &http.Server{
 		Addr:              envOrDefault("HTTP_ADDR", ":8080"),
-		Handler:           handler.NewRouter(orderrpc.NewClient(connection), logger),
+		Handler:           handler.NewRouter(orderrpc.NewClient(connection), logger, tokens),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
