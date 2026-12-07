@@ -30,7 +30,17 @@ func (s stubRepository) List(_ context.Context) ([]order.Order, error) {
 	return s.list()
 }
 
-func (s stubRepository) Update(_ context.Context, value order.Order) (order.Order, error) {
+func (s stubRepository) ChangeStatus(_ context.Context, id int64, transition func(order.Order) (order.StatusChange, error)) (order.Order, error) {
+	value, err := s.getByID(id)
+	if err != nil {
+		return order.Order{}, err
+	}
+	change, err := transition(value)
+	if err != nil {
+		return order.Order{}, err
+	}
+	value.Status = change.Status
+	value.History = append(value.History, change)
 	return s.update(value)
 }
 
@@ -55,6 +65,7 @@ func TestCreate(t *testing.T) {
 		{name: "no items", wantErr: order.ErrInvalidOrder},
 		{name: "empty name", items: []order.Item{{Quantity: 1, Price: 1}}, wantErr: order.ErrInvalidOrder},
 		{name: "blank name", items: []order.Item{{Name: " \t", Quantity: 1, Price: 1}}, wantErr: order.ErrInvalidOrder},
+		{name: "name contains a null character", items: []order.Item{{Name: "Key\x00board", Quantity: 1, Price: 1}}, wantErr: order.ErrInvalidOrder},
 		{name: "zero quantity", items: []order.Item{{Name: "Keyboard", Price: 1}}, wantErr: order.ErrInvalidOrder},
 		{name: "negative quantity", items: []order.Item{{Name: "Keyboard", Quantity: -1, Price: 1}}, wantErr: order.ErrInvalidOrder},
 		{name: "zero price", items: []order.Item{{Name: "Keyboard", Quantity: 1}}, wantErr: order.ErrInvalidOrder},

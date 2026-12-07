@@ -52,14 +52,21 @@ func (r *OrderRepository) List(_ context.Context) ([]order.Order, error) {
 	return orders, nil
 }
 
-func (r *OrderRepository) Update(_ context.Context, value order.Order) (order.Order, error) {
+func (r *OrderRepository) ChangeStatus(_ context.Context, id int64, transition func(order.Order) (order.StatusChange, error)) (order.Order, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if value.ID <= 0 || value.ID > int64(len(r.items)) {
+	if id <= 0 || id > int64(len(r.items)) {
 		return order.Order{}, order.ErrOrderNotFound
 	}
-	r.items[value.ID-1] = cloneOrder(value)
+	value := cloneOrder(r.items[id-1])
+	change, err := transition(value)
+	if err != nil {
+		return order.Order{}, err
+	}
+	value.Status = change.Status
+	value.History = append(value.History, change)
+	r.items[id-1] = value
 	return cloneOrder(value), nil
 }
 

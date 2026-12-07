@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"sync"
 	"time"
 
 	"example.com/order-service/internal/order"
@@ -13,7 +12,6 @@ import (
 
 type OrderService struct {
 	repository order.Repository
-	statusMu   sync.Mutex
 }
 
 func NewOrderService(repository order.Repository) *OrderService {
@@ -25,7 +23,7 @@ func (s *OrderService) Create(ctx context.Context, input order.CreateOrderInput)
 	if err != nil {
 		return order.Order{}, err
 	}
-	createdAt := time.Now().UTC()
+	createdAt := time.Now().UTC().Truncate(time.Microsecond)
 	return s.repository.Create(ctx, order.Order{
 		Items:      input.Items,
 		TotalPrice: total,
@@ -41,7 +39,7 @@ func totalPrice(items []order.Item) (int64, error) {
 	}
 	var total int64
 	for index, item := range items {
-		if strings.TrimSpace(item.Name) == "" || item.Quantity <= 0 || item.Price <= 0 {
+		if strings.TrimSpace(item.Name) == "" || strings.ContainsRune(item.Name, 0) || item.Quantity <= 0 || item.Price <= 0 {
 			return 0, fmt.Errorf("%w: item %d requires a name, positive quantity and positive price", order.ErrInvalidOrder, index+1)
 		}
 		quantity := int64(item.Quantity)
@@ -68,27 +66,20 @@ func (s *OrderService) UpdateStatus(ctx context.Context, id int64, status order.
 		return order.Order{}, order.ErrInvalidStatus
 	}
 
-	s.statusMu.Lock()
-	defer s.statusMu.Unlock()
-
-	current, err := s.repository.GetByID(ctx, id)
-	if err != nil {
-		return order.Order{}, err
-	}
-	if !canTransition(current.Status, status) {
-		return order.Order{}, order.ErrInvalidStatusTransition
-	}
-	previousAt := current.CreatedAt
-	if len(current.History) > 0 {
-		previousAt = current.History[len(current.History)-1].ChangedAt
-	}
-	changedAt := time.Now().UTC()
-	if changedAt.Before(previousAt) {
-		changedAt = previousAt
-	}
-	current.Status = status
-	current.History = append(current.History, order.StatusChange{Status: status, ChangedAt: changedAt})
-	return s.repository.Update(ctx, current)
+	return s.repository.ChangeStatus(ctx, id, func(current order.Order) (order.StatusChange, error) {
+		if !canTransition(current.Status, status) {
+			return order.StatusChange{}, order.ErrInvalidStatusTransition
+		}
+		previousAt := current.CreatedAt
+		if len(current.History) > 0 {
+			previousAt = current.History[len(current.History)-1].ChangedAt
+		}
+		changedAt := time.Now().UTC().Truncate(time.Microsecond)
+		if changedAt.Before(previousAt) {
+			changedAt = previousAt
+		}
+		return order.StatusChange{Status: status, ChangedAt: changedAt}, nil
+	})
 }
 
 func canTransition(from, to order.Status) bool {
