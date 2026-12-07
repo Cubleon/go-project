@@ -12,8 +12,9 @@ import (
 	"time"
 
 	"example.com/order-service/internal/handler"
-	"example.com/order-service/internal/repository/postgres"
-	"example.com/order-service/internal/service"
+	orderrpc "example.com/order-service/internal/rpc"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 )
 
 // @title API заказов
@@ -31,26 +32,28 @@ func main() {
 func run(logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	databaseURL := os.Getenv("DATABASE_URL")
-	if databaseURL == "" {
-		return errors.New("DATABASE_URL is required")
-	}
-	startup, cancel := context.WithTimeout(ctx, 5*time.Second)
-	db, err := postgres.Open(startup, databaseURL)
-	cancel()
+	connection, err := grpc.NewClient(envOrDefault("ORDERS_GRPC_TARGET", "127.0.0.1:50051"),
+		grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithNoProxy(), grpc.WithUnaryInterceptor(rpcTimeout))
 	if err != nil {
-		return err
+		return fmt.Errorf("connect to order service: %w", err)
 	}
-	defer db.Close()
+	defer connection.Close()
 
-	orders := service.NewOrderService(postgres.NewOrderRepository(db))
 	server := &http.Server{
 		Addr:              envOrDefault("HTTP_ADDR", ":8080"),
-		Handler:           handler.NewRouter(orders, logger),
+		Handler:           handler.NewRouter(orderrpc.NewClient(connection), logger),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       time.Minute,
 	}
 	return serve(ctx, server, logger)
+}
+
+func rpcTimeout(ctx context.Context, method string, request, response any, connection *grpc.ClientConn, invoke grpc.UnaryInvoker, options ...grpc.CallOption) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return invoke(ctx, method, request, response, connection, options...)
 }
 
 func serve(ctx context.Context, server *http.Server, logger *slog.Logger) error {

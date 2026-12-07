@@ -1,0 +1,57 @@
+syntax = "proto3";
+
+package order.v1;
+
+option go_package = "example.com/order-service/internal/rpc/orderpb;orderpb";
+
+import "google/protobuf/empty.proto";
+import "google/protobuf/timestamp.proto";
+
+service Orders {
+  rpc Create(CreateOrderRequest) returns (Order);
+  rpc Get(OrderRequest) returns (Order);
+  rpc List(google.protobuf.Empty) returns (ListOrdersResponse);
+  rpc UpdateStatus(UpdateStatusRequest) returns (Order);
+  rpc History(OrderRequest) returns (HistoryResponse);
+}
+
+message Item {
+  string name = 1;
+  int64 quantity = 2;
+  int64 price = 3;
+}
+
+message StatusChange {
+  string status = 1;
+  google.protobuf.Timestamp changed_at = 2;
+}
+
+message Order {
+  int64 id = 1;
+  repeated Item items = 2;
+  int64 total_price = 3;
+  string status = 4;
+  google.protobuf.Timestamp created_at = 5;
+  repeated StatusChange history = 6;
+}
+
+message CreateOrderRequest {
+  repeated Item items = 1;
+}
+
+message OrderRequest {
+  int64 id = 1;
+}
+
+message ListOrdersResponse {
+  repeated Order orders = 1;
+}
+
+message UpdateStatusRequest {
+  int64 id = 1;
+  string status = 2;
+}
+
+message HistoryResponse {
+  repeated StatusChange history = 1;
+}
