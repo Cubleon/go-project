@@ -8,24 +8,27 @@ REST API на Go 1.22 создаёт и читает заказы, меняет 
 
 ## Запуск через Docker Compose
 
-Понадобятся Docker с Compose и `openssl` для генерации локальных паролей. Выполните из корня репозитория. `set -C` защищает существующий `.env` от перезаписи.
+Выполните из корня репозитория с установленным Docker Compose.
 
 ```bash
-(
-  umask 077
-  set -C
-  sed \
-    -e "s/^POSTGRES_PASSWORD=$/POSTGRES_PASSWORD=$(openssl rand -hex 24)/" \
-    -e "s/^JWT_SECRET=$/JWT_SECRET=$(openssl rand -hex 32)/" \
-    -e "s/^ADMIN_PASSWORD=$/ADMIN_PASSWORD=$(openssl rand -hex 24)/" \
-    -e "s/^READER_PASSWORD=$/READER_PASSWORD=$(openssl rand -hex 24)/" \
-    .env.example > .env
-)
-docker compose up --build --wait
+docker compose up
+```
+
+В другом терминале проверьте API.
+
+```bash
 curl -fsS http://127.0.0.1:8080/health
 ```
 
-Compose сначала дожидается PostgreSQL, затем выполняет одноразовый контейнер `migrate`. После успешной миграции запускается gRPC-сервис, а после его проверки готовности — HTTP API. На хост опубликован только HTTP-порт на `127.0.0.1`. Переопределить его можно через `HTTP_PORT` в `.env`.
+Compose дожидается PostgreSQL, выполняет миграции, затем запускает gRPC-сервис и HTTP API. Порт API опубликован на `127.0.0.1`. По умолчанию для локальной работы используются следующие учётные данные.
+
+| Сервис | Пользователь | Пароль |
+|---|---|---|
+| API, администратор | `admin` | `admin-dev-password` |
+| API, чтение | `reader` | `reader-dev-password` |
+| PostgreSQL | `orders` | `orders-dev-password` |
+
+Порт, пароли и ключ подписи JWT можно переопределить в `.env` на основе [`.env.example`](.env.example). Для уже созданного тома PostgreSQL укажите пароль пользователя `orders`, заданный при инициализации базы.
 
 Откройте [Swagger UI](http://127.0.0.1:8080/swagger/index.html). Команды ниже показывают состояние, результат миграции и остановку сервисов с сохранением данных в томе PostgreSQL.
 
@@ -50,16 +53,13 @@ docker compose logs api orders
 | PATCH | `/api/v1/orders/{id}/status` | `admin` | 200 |
 | GET | `/api/v1/orders/{id}/history` | `admin`, `reader` | 200 |
 
-Для примера в терминале понадобится `jq`.
+Для примера в терминале понадобится `jq`. Если вы изменили порт или учётные данные в `.env`, подставьте свои значения в команды.
 
 ```bash
-set -a
-. ./.env
-set +a
 BASE_URL="http://127.0.0.1:${HTTP_PORT:-8080}"
-ADMIN_TOKEN=$(curl -fsS -X POST -u "$ADMIN_USERNAME:$ADMIN_PASSWORD" \
+ADMIN_TOKEN=$(curl -fsS -X POST -u "${ADMIN_USERNAME:-admin}:${ADMIN_PASSWORD:-admin-dev-password}" \
   "$BASE_URL/api/v1/auth/token" | jq -er .access_token)
-READER_TOKEN=$(curl -fsS -X POST -u "$READER_USERNAME:$READER_PASSWORD" \
+READER_TOKEN=$(curl -fsS -X POST -u "${READER_USERNAME:-reader}:${READER_PASSWORD:-reader-dev-password}" \
   "$BASE_URL/api/v1/auth/token" | jq -er .access_token)
 
 ORDER_ID=$(curl -fsS -X POST "$BASE_URL/api/v1/orders" \
@@ -92,11 +92,12 @@ make run-orders
 
 Повторный `make migrate-up` пропускает применённые миграции. `make migrate-down` откатывает одну версию. Откат первой миграции удаляет таблицы с заказами, поэтому проверяйте его на отдельной БД.
 
-Во втором терминале загрузите конфигурацию JWT из `.env`, подготовленного выше, и запустите шлюз.
+Во втором терминале загрузите конфигурацию JWT из `.env.example` или своего `.env` и запустите шлюз.
 
 ```bash
 set -a
-. ./.env
+. ./.env.example
+if [ -f .env ]; then . ./.env; fi
 set +a
 make run
 ```

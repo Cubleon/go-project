@@ -1,10 +1,12 @@
+x-postgres-password: &postgres-password ${POSTGRES_PASSWORD:-orders-dev-password}
+
 services:
   db:
     image: postgres:17-alpine
     environment:
       POSTGRES_USER: orders
       POSTGRES_DB: orders
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_PASSWORD: *postgres-password
     volumes:
       - database-data:/var/lib/postgresql/data
     networks: [database]
@@ -20,7 +22,7 @@ services:
       db:
         condition: service_healthy
     environment:
-      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      PGPASSWORD: *postgres-password
     command: [-path, /migrations, -database, 'postgres://orders@db:5432/orders?sslmode=disable', up]
     volumes:
       - ./migrations:/migrations:ro
@@ -35,7 +37,7 @@ services:
         condition: service_completed_successfully
     environment:
       DATABASE_URL: postgres://orders@db:5432/orders?sslmode=disable
-      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      PGPASSWORD: *postgres-password
       GRPC_ADDR: 0.0.0.0:50051
     networks: [database, rpc]
     healthcheck:
@@ -55,11 +57,11 @@ services:
     environment:
       HTTP_ADDR: ':8080'
       ORDERS_GRPC_TARGET: orders:50051
-      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      JWT_SECRET: ${JWT_SECRET:-orders-local-demo-jwt-signing-key-only}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin-dev-password}
       READER_USERNAME: ${READER_USERNAME:-reader}
-      READER_PASSWORD: ${READER_PASSWORD:?set READER_PASSWORD in .env}
+      READER_PASSWORD: ${READER_PASSWORD:-reader-dev-password}
     ports:
       - '127.0.0.1:${HTTP_PORT:-8080}:8080'
     networks: [default, rpc]
